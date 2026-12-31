@@ -317,7 +317,7 @@ class MainWindow(QMainWindow):
         # fonts. Register the OS-provided fonts directly; no font is downloaded
         # or copied into the installer.
         if not cyrillic_families and os.name == "nt":
-            windows_fonts = Path(os.environ.get("WINDIR", r"C:\\Windows")) / "Fonts"
+            windows_fonts = Path(os.environ.get("WINDIR", r"C:\Windows")) / "Fonts"
             for filename in ("segoeui.ttf", "arial.ttf", "tahoma.ttf", "micross.ttf"):
                 font_path = windows_fonts / filename
                 if font_path.is_file():
