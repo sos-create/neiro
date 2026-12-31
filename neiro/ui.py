@@ -330,9 +330,9 @@ class MainWindow(QMainWindow):
         self._update_model_status()
 
     def _build_ui(self):
-        self.setStyleSheet(f"""
-            QMainWindow, QDialog {{ background: #10141d; color: #e8edf7; }}
-            QWidget {{ color: #e8edf7; font-family: "{self.ui_font_family}"; font-size: 13px; }
+        self.setStyleSheet("""
+            QMainWindow, QDialog { background: #10141d; color: #e8edf7; }
+            QWidget { color: #e8edf7; font-family: "@UI_FONT@"; font-size: 13px; }
             QPushButton {
                 background: #222b3b; border: 1px solid #35445c; border-radius: 9px;
                 padding: 9px 12px; color: #f2f5fb;
@@ -358,7 +358,7 @@ class MainWindow(QMainWindow):
             QFrame#sidebar { background: #141a25; border: 1px solid #263247; border-radius: 12px; }
             QSlider::groove:horizontal { height: 6px; background: #35445c; border-radius: 3px; }
             QSlider::handle:horizontal { background: #76a7ff; width: 14px; margin: -5px 0; border-radius: 7px; }
-        """)
+        """.replace("@UI_FONT@", self.ui_font_family))
 
         splitter = QSplitter(Qt.Orientation.Horizontal)
         self.setCentralWidget(splitter)
