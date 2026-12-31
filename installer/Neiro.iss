@@ -30,6 +30,12 @@ Name: "russian"; MessagesFile: "compiler:Languages\Russian.isl"
 [Tasks]
 Name: "desktopicon"; Description: "Создать ярлык на рабочем столе"; GroupDescription: "Дополнительные ярлыки:"; Flags: unchecked
 
+[InstallDelete]
+; Remove the obsolete image-model payloads when upgrading from previous builds.
+Type: filesandordirs; Name: "{app}\models\sd15-uncensored-photoreal"
+Type: filesandordirs; Name: "{app}\models\meinamix-meina-v11"
+Type: filesandordirs; Name: "{app}\models\loras"
+
 [Files]
 Source: "..\dist\Neiro.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\bundle\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: ".cache\*;*.lock"
