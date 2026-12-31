@@ -45,6 +45,12 @@ class ImageDialog(QDialog):
         super().__init__(parent)
         self.setWindowTitle("Neiro — генерация и редактирование")
         self.resize(820, 650)
+        self.setMinimumSize(680, 520)
+        screen = QApplication.primaryScreen()
+        if screen:
+            available = screen.availableGeometry()
+            self.resize(min(820, max(680, available.width() - 60)),
+                        min(650, max(520, available.height() - 70)))
         self.engine = ImageEngine()
         self.text_engine = getattr(parent, "llm", None)
         self.source_image = initial_image
@@ -288,12 +294,12 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.setWindowTitle("Neiro — локальный ИИ")
         self.resize(1040, 700)
-        self.setMinimumSize(820, 560)
+        self.setMinimumSize(760, 520)
         screen = QApplication.primaryScreen()
         if screen:
             available = screen.availableGeometry()
-            self.resize(min(1120, max(820, available.width() - 80)),
-                        min(760, max(560, available.height() - 80)))
+            self.resize(min(1120, max(760, available.width() - 60)),
+                        min(760, max(520, available.height() - 60)))
 
         self.store = ChatStore(DATA_DIR / "neiro.sqlite3")
         self.current_chat_id = self.store.ensure_chat()
