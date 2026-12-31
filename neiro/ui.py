@@ -70,7 +70,6 @@ class ImageDialog(QDialog):
         if self.engine._model_is_ready() and self.engine._find_cli() and self.engine.lcm_lora_path.is_file():
             self.prepare_button.setText("Модель уже встроена — готово")
             self.prepare_button.setEnabled(False)
-            self.status.setText("Модель изображений, LCM-LoRA и CPU-движок уже установлены вместе с Neiro.")
         self.custom_button = QPushButton("Выбрать свой checkpoint")
         self.custom_button.clicked.connect(self.choose_model)
         model_row.addWidget(self.custom_button)
@@ -111,7 +110,9 @@ class ImageDialog(QDialog):
         self.preview.setObjectName("preview")
         root.addWidget(self.preview, 1)
 
-        self.status = QLabel("Генератор не загружает модель без твоего действия.")
+        self.status = QLabel("Модель изображений, LCM-LoRA и CPU-движок уже установлены вместе с Neiro."
+                             if self.engine._model_is_ready() and self.engine._find_cli() and self.engine.lcm_lora_path.is_file()
+                             else "Генератор не загружает модель без твоего действия.")
         self.status.setWordWrap(True)
         self.status.setObjectName("muted")
         root.addWidget(self.status)
