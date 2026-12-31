@@ -90,7 +90,7 @@ def test_image_generation_uses_quality_first_cpu_profile():
     assert "width = 512" in TXT2IMG_DGL
     assert "height = 512" in TXT2IMG_DGL
     assert "steps = 25" in TXT2IMG_DGL
-    assert "negative_prompt" in DEFAULT_NEGATIVE_PROMPT
+    assert "low quality" in DEFAULT_NEGATIVE_PROMPT
 
 
 def test_image_generation_stops_before_subprocess_when_ram_is_low(tmp_path, monkeypatch):
