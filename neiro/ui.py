@@ -8,7 +8,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from PySide6.QtCore import QThread, Signal, Qt, QUrl
-from PySide6.QtGui import QDesktopServices, QPixmap
+from PySide6.QtGui import QDesktopServices, QFont, QFontDatabase, QPixmap
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QDialog, QFileDialog, QInputDialog, QHBoxLayout, QLabel, QListWidget,
     QListWidgetItem, QMainWindow, QMessageBox, QPushButton, QScrollArea,
@@ -307,15 +307,32 @@ class MainWindow(QMainWindow):
         self.worker: Worker | None = None
         self.pending_attachments: list[str] = []
 
+        # Pick an installed font with explicit Cyrillic coverage.
+        cyrillic_families = {
+            family.casefold(): family
+            for family in QFontDatabase.families(QFontDatabase.WritingSystem.Cyrillic)
+        }
+        self.ui_font_family = next(
+            (
+                cyrillic_families[name.casefold()]
+                for name in ("Segoe UI", "Arial", "Tahoma", "Microsoft Sans Serif", "DejaVu Sans", "Liberation Sans")
+                if name.casefold() in cyrillic_families
+            ),
+            next(iter(cyrillic_families.values()), "Segoe UI"),
+        )
+        app = QApplication.instance()
+        if app:
+            app.setFont(QFont(self.ui_font_family, 10))
+
         self._build_ui()
         self._refresh_chats(self.current_chat_id)
         self._render_chat()
         self._update_model_status()
 
     def _build_ui(self):
-        self.setStyleSheet("""
-            QMainWindow, QDialog { background: #10141d; color: #e8edf7; }
-            QWidget { color: #e8edf7; font-size: 13px; }
+        self.setStyleSheet(f"""
+            QMainWindow, QDialog {{ background: #10141d; color: #e8edf7; }}
+            QWidget {{ color: #e8edf7; font-family: "{self.ui_font_family}"; font-size: 13px; }
             QPushButton {
                 background: #222b3b; border: 1px solid #35445c; border-radius: 9px;
                 padding: 9px 12px; color: #f2f5fb;
