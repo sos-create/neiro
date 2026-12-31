@@ -17,8 +17,7 @@ from neiro.engines import LocalLLM, MODEL_FILENAME
 from neiro.image_tools import (
     ImageEngine,
     IMG2IMG_DGL,
-    LCM_LORA_FILENAME,
-    SD_MODEL_DIRNAME,
+    SD_MODEL_FILENAME,
     TXT2IMG_DGL,
 )
 from neiro.safety import memory_snapshot
@@ -73,11 +72,10 @@ def main() -> None:
         if llm.process is not None:
             raise RuntimeError("llama-server did not stop after the text smoke test")
 
-        # Then test the SD1.5 DGL path in isolation, using the same low-RAM profile.
+        # Then test the one bundled DreamShaper checkpoint in isolation.
         image_engine = ImageEngine()
-        image_engine.model_path = MODELS / SD_MODEL_DIRNAME
+        image_engine.model_path = MODELS / "checkpoints" / SD_MODEL_FILENAME
         image_engine.runtime_dir = RUNTIME / "stable-diffusion"
-        image_engine.lcm_lora_path = MODELS / "loras" / LCM_LORA_FILENAME
 
         # Validate both DGL programs before loading image weights. This catches
         # parser/scope/API mistakes separately from actual CPU inference.
@@ -104,31 +102,31 @@ def main() -> None:
             print(f"[dgl] {script_name}: syntax and type check OK")
 
         image = image_engine.generate(
-            "a single red apple on a plain light background, simple studio photo",
-            steps=4,
+            "a single red apple on a plain light background, detailed studio photograph",
+            steps=25,
             progress=lambda message: print(f"[image] {message}"),
         )
         payload = image.read_bytes()
         if len(payload) < 24 or payload[:8] != b"\x89PNG\r\n\x1a\n":
             raise RuntimeError("SD1.5 did not produce a valid PNG")
         width, height = struct.unpack(">II", payload[16:24])
-        if max(width, height) > 384:
-            raise RuntimeError(f"Image exceeds the 384px resource cap: {width}x{height}")
+        if max(width, height) > 512:
+            raise RuntimeError(f"Image exceeds the 512px resource cap: {width}x{height}")
         print(f"[image] inference OK: {width}x{height}, {len(payload)} bytes")
 
         edited = image_engine.generate(
-            "keep the apple composition and make the light softer",
+            "keep the same apple, shape and composition; make the studio light softer",
             source_image=image,
             strength=0.25,
-            steps=4,
+            steps=25,
             progress=lambda message: print(f"[edit] {message}"),
         )
         edited_payload = edited.read_bytes()
         if len(edited_payload) < 24 or edited_payload[:8] != b"\x89PNG\r\n\x1a\n":
             raise RuntimeError("SD1.5 image editing did not produce a valid PNG")
         edit_width, edit_height = struct.unpack(">II", edited_payload[16:24])
-        if max(edit_width, edit_height) > 384:
-            raise RuntimeError(f"Edited image exceeds the 384px resource cap: {edit_width}x{edit_height}")
+        if max(edit_width, edit_height) > 512:
+            raise RuntimeError(f"Edited image exceeds the 512px resource cap: {edit_width}x{edit_height}")
         print(f"[edit] inference OK: {edit_width}x{edit_height}, {len(edited_payload)} bytes")
 
     print("Neiro text, image generation and image editing integration tests passed.")
