@@ -31,7 +31,7 @@ def test_main_window_renders_complete_chat_layout(qapp, tmp_path, monkeypatch):
     cyrillic = set(QFontDatabase.families(QFontDatabase.WritingSystem.Cyrillic))
     assert window.ui_font_family in cyrillic
     metrics = QFontMetrics(qapp.font())
-    assert metrics.inFont("Я") and metrics.inFont("ё")
+    assert metrics.inFontUcs4(ord("Я")) and metrics.inFontUcs4(ord("ё"))
     assert "#10141d" in window.styleSheet()
     assert "modeBadge" in window.styleSheet()
     window.close()
