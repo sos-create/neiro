@@ -52,8 +52,8 @@ class ImageDialog(QDialog):
 
         root = QVBoxLayout(self)
         intro = QLabel(
-            "Локальная генерация через stable-diffusion.cpp. Работает на CPU и не требует видеокарты. "
-            "На Intel N150 генерация может быть очень медленной."
+            "Локальная генерация через SD1.5 Uncensored Photoreal. В Neiro нет отдельного фильтра готовых изображений. "
+            "LCM-LoRA уменьшает число шагов до 4; на Intel N150 CPU-генерация всё равно может быть медленной."
         )
         intro.setWordWrap(True)
         intro.setObjectName("muted")
@@ -64,7 +64,7 @@ class ImageDialog(QDialog):
         root.addWidget(self.model_status)
 
         model_row = QHBoxLayout()
-        self.prepare_button = QPushButton("Скачать движок + SD 1.5 (несколько ГБ)")
+        self.prepare_button = QPushButton("Скачать Uncensored SD1.5 + LCM-LoRA (~2,3 ГБ)")
         self.prepare_button.clicked.connect(self.prepare_generator)
         model_row.addWidget(self.prepare_button)
         self.custom_button = QPushButton("Выбрать свой checkpoint")
@@ -98,7 +98,7 @@ class ImageDialog(QDialog):
         self.strength_label = QLabel("0.45")
         self.strength.valueChanged.connect(lambda value: self.strength_label.setText(f"{value / 100:.2f}"))
         options.addWidget(self.strength_label)
-        options.addWidget(QLabel("Шаги: 16"))
+        options.addWidget(QLabel("Шаги: 4 (LCM-LoRA)"))
         root.addLayout(options)
 
         self.preview = QLabel("Здесь появится результат")
@@ -128,9 +128,9 @@ class ImageDialog(QDialog):
     def _model_state(self) -> str:
         if self.engine.custom_model:
             return f"Checkpoint: {self.engine.custom_model}"
-        if self.engine.model_path.exists():
-            return "SD 1.5 checkpoint найден."
-        return "SD 1.5 пока не скачан. Можно выбрать собственный checkpoint."
+        if self.engine._model_is_ready():
+            return "SD1.5 Uncensored Photoreal готова."
+        return "Модель ещё не скачана. Основная модель — SD1.5 Uncensored Photoreal."
 
     def _source_label(self) -> str:
         return f"Исходник: {Path(self.source_image).name}" if self.source_image else "Исходное изображение не выбрано"
@@ -138,13 +138,13 @@ class ImageDialog(QDialog):
     def choose_model(self):
         path, _ = QFileDialog.getOpenFileName(
             self, "Выбрать checkpoint", str(Path.home()),
-            "Модели (*.safetensors *.ckpt *.gguf)",
+            "SD checkpoint (*.safetensors *.ckpt)",
         )
         if path:
             try:
                 self.engine.set_custom_model(path)
                 self.model_status.setText(self._model_state())
-                self.prepare_button.setText("Скачать CPU-движок (без SD 1.5)" if self.engine.model_path.exists() else "Скачать движок + SD 1.5")
+                self.prepare_button.setText("Скачать CPU-движок для выбранной модели")
                 self.status.setText("Используется выбранный checkpoint.")
             except Exception as exc:
                 QMessageBox.warning(self, "Не удалось выбрать модель", str(exc))
@@ -167,8 +167,8 @@ class ImageDialog(QDialog):
     def prepare_generator(self):
         answer = QMessageBox.question(
             self, "Скачать модель изображений?",
-            "Будет скачан CPU-движок и checkpoint Stable Diffusion 1.5 размером в несколько гигабайт. "
-            "На 12 ГБ RAM модель может работать медленно и сильно нагружать ноутбук. Продолжить?",
+            "Будут скачаны CPU-движок, SD1.5 Uncensored Photoreal (~2,14 ГБ) и LCM-LoRA (~135 МБ). "
+            "Встроенного фильтра готовых изображений в Neiro не будет. На N150 генерация может быть медленной. Продолжить?",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
         )
         if answer != QMessageBox.StandardButton.Yes:
@@ -208,7 +208,7 @@ class ImageDialog(QDialog):
                 self.prompt.toPlainText(),
                 source_image=self.source_image,
                 strength=self.strength.value() / 100,
-                steps=16,
+                steps=4,
                 progress=report,
             )
 

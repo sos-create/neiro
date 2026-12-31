@@ -1,3 +1,4 @@
 PySide6-Essentials>=6.8,<7
 requests>=2.32,<3
 ddgs>=9.0,<10
+huggingface_hub>=0.26,<2

@@ -1,18 +1,20 @@
 from __future__ import annotations
 
-import hashlib
 import shutil
 import subprocess
 import time
-import zipfile
 from pathlib import Path
 from typing import Callable
+
+import requests
+from huggingface_hub import snapshot_download
 
 from .engines import _download, _safe_extract
 from .paths import DATA_DIR, GENERATED_DIR, MODELS_DIR, RUNTIME_DIR
 
 Progress = Callable[[str], None]
 
+# Small native CPU runtime: Windows x64, no CUDA toolkit.
 SD_RELEASE = "master-1352-400a530"
 SD_URL = (
     "https://github.com/leejet/stable-diffusion.cpp/releases/download/"
@@ -20,47 +22,61 @@ SD_URL = (
 )
 SD_SHA256 = "3e33a8c40f7527dcf2a9e0942f44df200529badc1ba7e747c3bc023dcd7e4be0"
 
-SD_MODEL_URL = (
-    "https://huggingface.co/stable-diffusion-v1-5/stable-diffusion-v1-5/"
-    "resolve/f03de327dd89b501a01da37fc5240cf4fdba85a1/v1-5-pruned-emaonly.safetensors"
+# Community SD 1.5 fine-tune explicitly published as uncensored/abliterated.
+# Pin to an immutable Hub commit so the downloaded weights do not silently change.
+SD_MODEL_REPO = "Umranz/SD1.5-Uncensored-Photoreal"
+SD_MODEL_REVISION = "39855690690a2894ed0b2ad695c67ddaf6863741"
+SD_MODEL_DIRNAME = "sd15-uncensored-photoreal"
+SD_REQUIRED_FILES = (
+    "model_index.json",
+    "unet/diffusion_pytorch_model.safetensors",
+    "text_encoder/model.safetensors",
+    "vae/diffusion_pytorch_model.safetensors",
 )
-SD_MODEL_SHA256 = "6ce0161689b3853acaa03779ec93eafe75a02f4ced659bee03f50797806fa2fa"
-SD_MODEL_NAME = "v1-5-pruned-emaonly.safetensors"
+
+# Official SD 1.5 LCM adapter. The stable-diffusion.cpp guide recommends
+# 2–8 steps with CFG 1 for LCM-LoRA.
+LCM_LORA_URL = (
+    "https://huggingface.co/latent-consistency/lcm-lora-sdv1-5/"
+    "resolve/d8c735b2d28c82270200ac4499ae88b03be2b23b/"
+    "pytorch_lora_weights.safetensors"
+)
+LCM_LORA_SHA256 = "8f90d840e075ff588a58e22c6586e2ae9a6f7922996ee6649a7f01072333afe4"
+LCM_LORA_PATH = MODELS_DIR / "loras" / "lcm-lora-sdv1-5.safetensors"
 
 TXT2IMG_DGL = r'''
 var {
-    model_path = "model.safetensors"
-    lora_paths = []
-    lora_strengths = []
+    model_path = "model"
+    lora_path = "lcm.safetensors"
     output_path = "output/neiro_%05d.png"
     prompt = "a beautiful landscape"
-    negative_prompt = ""
     seed = 42
     rng_type = "cpu"
     width = 512
     height = 512
-    steps = 16
-    cfg_scale = 7.0
-    method = "euler_a"
-    scheduler = "discrete"
+    steps = 4
+    cfg_scale = 1.0
+    method = "lcm"
+    scheduler = "lcm"
+    use_lcm = true
 }
 fn main() {
-    loras = load_loras(lora_paths)
-    base_model = load_unet(model_path, family = "sd1")
-    model = apply_loras(base_model, loras, weights = lora_strengths)
-    base_text = load_text_encoder(model_path, family = "sd1")
-    text = apply_loras(base_text, loras, weights = lora_strengths, require_match = false)
+    base_model = load_unet(model_path, family = "sd1", wtype = "q4_K")
+    base_text = load_text_encoder(model_path, family = "sd1", wtype = "q8_0")
     vae = load_vae(model_path, family = "sd1")
+    if use_lcm {
+        lora = load_lora(lora_path)
+        model = apply_lora(base_model, lora, weight = 1.0)
+    } else {
+        model = base_model
+    }
+    positive = encode_prompt(base_text, prompt, width = width, height = height)
+    predict = predictor(model, positive)
     base = tensor::zeros(latent_shape(vae, width = width, height = height))
-    positive = encode_prompt(text, prompt, width = width, height = height)
-    negative = encode_prompt(text, negative_prompt, width = width, height = height)
-    pos = predictor(model, positive)
-    neg = predictor(model, negative)
-    guided = cfg(pos, neg, scale = cfg_scale)
-    sigmas = make_sigmas(guided, latent = base, steps = steps, scheduler = scheduler)
+    sigmas = make_sigmas(predict, latent = base, steps = steps, scheduler = scheduler)
     rng = make_rng(rng_type, seed = seed)
-    start = add_noise(guided, base, tensor::randn_like(base, rng = rng), sigma = sigmas[0])
-    latent = sample(start, sigmas, predict = guided, method = method, rng = rng)
+    start = add_noise(predict, base, tensor::randn_like(base, rng = rng), sigma = sigmas[0])
+    latent = sample(start, sigmas, predict = predict, method = method, rng = rng)
     image = vae_decode(vae, unet_to_vae_latents(vae, latent))
     saved_path = image::save(output_path, image)
     return {output_path = saved_path}
@@ -69,20 +85,19 @@ fn main() {
 
 IMG2IMG_DGL = r'''
 var {
-    model_path = "model.safetensors"
-    lora_paths = []
-    lora_strengths = []
+    model_path = "model"
+    lora_path = "lcm.safetensors"
     input_image_path = "input.png"
     output_path = "output/neiro_edit_%05d.png"
     prompt = "make the image cinematic"
-    negative_prompt = ""
     seed = 42
     rng_type = "cpu"
-    steps = 16
+    steps = 4
     strength = 0.45
-    cfg_scale = 7.0
-    method = "euler_a"
-    scheduler = "discrete"
+    cfg_scale = 1.0
+    method = "lcm"
+    scheduler = "lcm"
+    use_lcm = true
 }
 fn fit_canvas(input, width, height, mode) {
     shape = tensor::shape(input)
@@ -101,25 +116,25 @@ fn main() {
     input_image = image::load(input_image_path)
     width = tensor::shape(input_image)[1]
     height = tensor::shape(input_image)[2]
-    loras = load_loras(lora_paths)
-    base_model = load_unet(model_path, family = "sd1")
-    model = apply_loras(base_model, loras, weights = lora_strengths)
-    base_text = load_text_encoder(model_path, family = "sd1")
-    text = apply_loras(base_text, loras, weights = lora_strengths, require_match = false)
+    base_model = load_unet(model_path, family = "sd1", wtype = "q4_K")
+    base_text = load_text_encoder(model_path, family = "sd1", wtype = "q8_0")
     vae = load_vae(model_path, family = "sd1")
+    if use_lcm {
+        lora = load_lora(lora_path)
+        model = apply_lora(base_model, lora, weight = 1.0)
+    } else {
+        model = base_model
+    }
     encode_rng = make_rng(rng_type, seed = seed)
     source = fit_canvas(input_image, width, height, mode = "nearest")
     base = vae_to_unet_latents(vae, vae_encode(vae, image::to_f32(source, channels = 3), rng = encode_rng))
-    positive = encode_prompt(text, prompt, width = width, height = height)
-    negative = encode_prompt(text, negative_prompt, width = width, height = height)
-    pos = predictor(model, positive)
-    neg = predictor(model, negative)
-    guided = cfg(pos, neg, scale = cfg_scale)
-    full_sigmas = make_sigmas(guided, latent = base, steps = steps, scheduler = scheduler)
+    positive = encode_prompt(base_text, prompt, width = width, height = height)
+    predict = predictor(model, positive)
+    full_sigmas = make_sigmas(predict, latent = base, steps = steps, scheduler = scheduler)
     sigmas = slice_sigmas_by_strength(full_sigmas, strength)
     rng = make_rng(rng_type, seed = seed)
-    start = add_noise(guided, base, tensor::randn_like(base, rng = rng), sigma = sigmas[0])
-    latent = sample(start, sigmas, predict = guided, method = method, rng = rng)
+    start = add_noise(predict, base, tensor::randn_like(base, rng = rng), sigma = sigmas[0])
+    latent = sample(start, sigmas, predict = predict, method = method, rng = rng)
     image = vae_decode(vae, unet_to_vae_latents(vae, latent))
     saved_path = image::save(output_path, image)
     return {output_path = saved_path}
@@ -132,7 +147,7 @@ class ImageEngine:
 
     def __init__(self):
         self.runtime_dir = RUNTIME_DIR / "stable-diffusion"
-        self.model_path = MODELS_DIR / "sd15" / SD_MODEL_NAME
+        self.model_path = MODELS_DIR / SD_MODEL_DIRNAME
         self.custom_model: Path | None = None
 
     def _find_cli(self) -> Path | None:
@@ -140,6 +155,11 @@ class ImageEngine:
             return None
         found = list(self.runtime_dir.rglob("sd-cli.exe"))
         return found[0] if found else None
+
+    def _model_is_ready(self) -> bool:
+        if self.custom_model is not None:
+            return self.custom_model.is_file()
+        return all((self.model_path / rel).is_file() for rel in SD_REQUIRED_FILES)
 
     def download_runtime(self, progress: Progress | None = None) -> None:
         if self._find_cli():
@@ -158,11 +178,40 @@ class ImageEngine:
             raise RuntimeError("В архиве stable-diffusion.cpp не найден sd-cli.exe")
 
     def download_model(self, progress: Progress | None = None) -> None:
-        self.model_path.parent.mkdir(parents=True, exist_ok=True)
-        if not self.model_path.exists():
-            if progress:
-                progress("Скачивание SD 1.5 checkpoint (несколько ГБ)…")
-            _download(SD_MODEL_URL, self.model_path, SD_MODEL_SHA256, progress)
+        if self._model_is_ready():
+            return
+        if progress:
+            progress("Скачивание SD1.5 Uncensored Photoreal (~2,14 ГБ) из Hugging Face…")
+        self.model_path.mkdir(parents=True, exist_ok=True)
+        try:
+            snapshot_download(
+                repo_id=SD_MODEL_REPO,
+                revision=SD_MODEL_REVISION,
+                local_dir=str(self.model_path),
+                allow_patterns=[
+                    "model_index.json",
+                    "README.md",
+                    "scheduler/*",
+                    "text_encoder/*",
+                    "tokenizer/*",
+                    "unet/*",
+                    "vae/*",
+                ],
+            )
+        except Exception as exc:
+            raise RuntimeError(f"Не удалось скачать модель изображений: {exc}") from exc
+        missing = [name for name in SD_REQUIRED_FILES if not (self.model_path / name).is_file()]
+        if missing:
+            raise RuntimeError("Модель скачана не полностью; отсутствуют: " + ", ".join(missing))
+        if progress:
+            progress("Uncensored SD1.5 загружена и проверена")
+
+    def download_lcm_lora(self, progress: Progress | None = None) -> None:
+        if LCM_LORA_PATH.is_file():
+            return
+        if progress:
+            progress("Скачивание LCM-LoRA для ускорения генерации (~135 МБ)…")
+        _download(LCM_LORA_URL, LCM_LORA_PATH, LCM_LORA_SHA256, progress)
 
     def set_custom_model(self, path: str | Path | None) -> None:
         if path is None:
@@ -171,29 +220,34 @@ class ImageEngine:
         candidate = Path(path).expanduser().resolve()
         if not candidate.is_file():
             raise FileNotFoundError(candidate)
-        if candidate.suffix.lower() not in {".safetensors", ".ckpt", ".gguf"}:
-            raise ValueError("Поддерживаются checkpoint .safetensors, .ckpt и .gguf")
+        if candidate.suffix.lower() not in {".safetensors", ".ckpt"}:
+            raise ValueError("Для пользовательского SD 1.5 checkpoint выбери .safetensors или .ckpt")
         self.custom_model = candidate
 
     def active_model(self) -> Path:
         candidate = self.custom_model or self.model_path
-        if not candidate.is_file():
-            raise RuntimeError("Сначала подготовьте генератор или выберите свой checkpoint.")
+        if self.custom_model is not None:
+            if not candidate.is_file():
+                raise RuntimeError("Выбранный checkpoint не найден.")
+        elif not self._model_is_ready():
+            raise RuntimeError("Сначала скачай модель SD1.5 Uncensored.")
         return candidate
 
     def prepare(self, progress: Progress | None = None) -> None:
         self.download_runtime(progress)
         if self.custom_model is None:
             self.download_model(progress)
+        if self.custom_model is None:
+            self.download_lcm_lora(progress)
         elif progress:
-            progress("Используется выбранный checkpoint; скачивание стандартной SD 1.5 пропущено.")
+            progress("Выбран пользовательский checkpoint. LCM-LoRA не применяется автоматически.")
 
     def generate(
         self,
         prompt: str,
         source_image: str | Path | None = None,
         strength: float = 0.45,
-        steps: int = 16,
+        steps: int = 4,
         progress: Progress | None = None,
     ) -> Path:
         prompt = prompt.strip()
@@ -203,20 +257,32 @@ class ImageEngine:
         if cli is None:
             raise RuntimeError("Сначала скачайте CPU-движок изображений.")
         model = self.active_model()
+        use_lcm = self.custom_model is None and LCM_LORA_PATH.is_file()
         stamp = time.strftime("%Y%m%d-%H%M%S")
         GENERATED_DIR.mkdir(parents=True, exist_ok=True)
         script = DATA_DIR / ("img2img.dgl" if source_image else "txt2img.dgl")
         script.write_text(IMG2IMG_DGL if source_image else TXT2IMG_DGL, encoding="utf-8")
         output_pattern = (GENERATED_DIR / f"neiro-{stamp}_%05d.png").as_posix()
+        effective_steps = max(2, min(int(steps), 8)) if use_lcm else max(12, min(int(steps), 30))
+        cfg_scale = 1.0 if use_lcm else 7.0
+        method = "lcm" if use_lcm else "euler_a"
+        scheduler = "lcm" if use_lcm else "discrete"
+
         args = [
             str(cli), "-M", "dgl", "--script", str(script),
             "--dgl-arg", f"model_path={model.as_posix()}",
             "--dgl-arg", f"output_path={output_pattern}",
             "--dgl-arg", f"prompt={prompt}",
-            "--dgl-arg", f"steps={max(4, min(int(steps), 30))}",
+            "--dgl-arg", f"steps={effective_steps}",
+            "--dgl-arg", f"cfg_scale={cfg_scale}",
+            "--dgl-arg", f"method={method}",
+            "--dgl-arg", f"scheduler={scheduler}",
+            "--dgl-arg", f"use_lcm={'true' if use_lcm else 'false'}",
             "--dgl-arg", "rng_type=cpu",
             "--dgl-arg", f"seed={int(time.time()) % 2147483647}",
         ]
+        if use_lcm:
+            args.extend(["--dgl-arg", f"lora_path={LCM_LORA_PATH.as_posix()}"])
         if source_image:
             source = Path(source_image).expanduser().resolve()
             if not source.is_file():
@@ -226,7 +292,8 @@ class ImageEngine:
                 "--dgl-arg", f"strength={max(0.05, min(float(strength), 1.0)):.2f}",
             ])
         if progress:
-            progress("Генерация выполняется на процессоре. На N150 это может занять много времени…")
+            profile = "LCM-LoRA, 4-bit U-Net / 8-bit text encoder" if use_lcm else "обычный SD1.5 sampler"
+            progress(f"Генерация на CPU ({profile}). На N150 это может занять много времени…")
         creation_flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
         completed = subprocess.run(
             args, cwd=DATA_DIR, text=True, capture_output=True,
