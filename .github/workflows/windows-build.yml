@@ -30,7 +30,7 @@ jobs:
       - name: Compile Python sources
         run: python -m compileall -q main.py neiro tests
       - name: Run tests
-        run: pytest -q
+        run: python -m pytest -q
       - name: Import smoke test
         run: |
           python -c "from neiro.engines import LocalLLM; from neiro.image_tools import ImageEngine; from neiro.ui import MainWindow; print('Neiro imports OK')"
