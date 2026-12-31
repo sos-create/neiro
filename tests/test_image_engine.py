@@ -96,8 +96,9 @@ def test_image_generation_uses_low_ram_dimensions_and_thread_limits():
     assert IMAGE_MIN_FREE_RAM_GIB == 4.0
     assert "width = 384" in TXT2IMG_DGL
     assert "height = 384" in TXT2IMG_DGL
-    assert "scale = math::min(384 / source_width, 384 / source_height)" in IMG2IMG_DGL
-    assert "math::floor(source_width * scale / 64 + 0.5) * 64" in IMG2IMG_DGL
+    assert "width = shape[1]" in IMG2IMG_DGL
+    assert "height = shape[2]" in IMG2IMG_DGL
+    assert "math::min(384 / source_width" not in IMG2IMG_DGL
 
 
 def test_image_generation_stops_before_subprocess_when_ram_is_low(tmp_path, monkeypatch):
@@ -141,6 +142,8 @@ def test_large_source_image_is_downscaled_before_sd_reads_it(tmp_path, monkeypat
     from PySide6.QtGui import QImageReader
     scaled_size = QImageReader(str(prepared)).size()
     assert max(scaled_size.width(), scaled_size.height()) <= module.MAX_IMAGE_SIDE
+    assert scaled_size.width() % module.IMAGE_DIMENSION_MULTIPLE == 0
+    assert scaled_size.height() % module.IMAGE_DIMENSION_MULTIPLE == 0
     assert prepared.exists()
 
 
