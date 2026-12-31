@@ -701,10 +701,13 @@ class MainWindow(QMainWindow):
         if hasattr(self, "download_image_button"):
             self.download_image_button.setEnabled(not busy)
         self.input.setEnabled(not busy)
-        for name in ("image_button", "model_button", "custom_model_button", "internet_toggle"):
+        for name in ("image_button", "model_button", "custom_model_button", "internet_toggle",
+                     "reset_button", "delete_button", "chat_list"):
             widget = getattr(self, name, None)
             if widget is not None:
                 widget.setEnabled(not busy)
+        if not busy:
+            self._update_model_status()
 
     def _render_chat(self):
         chat = next((item for item in self.store.list_chats() if item["id"] == self.current_chat_id), None)
