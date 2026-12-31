@@ -1,4 +1,4 @@
-name: Windows build
+name: Windows full offline installer
 
 on:
   push:
@@ -17,7 +17,7 @@ concurrency:
 jobs:
   test-and-build:
     runs-on: windows-latest
-    timeout-minutes: 35
+    timeout-minutes: 90
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -31,20 +31,37 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt pytest pyinstaller
+      - name: Download and verify all bundled models and CPU runtimes
+        run: python tools/prepare_bundle.py
       - name: Compile Python sources
-        run: python -m compileall -q main.py neiro tests
+        run: python -m compileall -q main.py neiro tests tools
       - name: Run tests
         run: python -m pytest -q
       - name: Import smoke test
         run: |
           python -c "from neiro.engines import LocalLLM; from neiro.image_tools import ImageEngine; from huggingface_hub import snapshot_download; from neiro.ui import MainWindow; print('Neiro imports OK')"
-      - name: Build standalone EXE
+      - name: Build standalone application
         run: |
           pyinstaller --noconfirm --clean --onefile --windowed --name Neiro --hidden-import PySide6.QtCore --hidden-import PySide6.QtGui --hidden-import PySide6.QtWidgets --hidden-import ddgs --collect-all huggingface_hub main.py
-      - name: Upload Windows executable
-        uses: actions/upload-artifact@v4
+      - name: Install Inno Setup compiler
+        run: choco install innosetup --yes --no-progress
+      - name: Build one-file offline installer
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (!(Test-Path $iscc)) { throw "Inno Setup compiler not found: $iscc" }
+          & $iscc "installer\Neiro.iss"
+          if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed with exit code $LASTEXITCODE" }
+          $installer = "dist-installer\Neiro-Full-Offline-Setup.exe"
+          if (!(Test-Path $installer)) { throw "Offline installer was not created" }
+          $size = (Get-Item $installer).Length
+          Write-Host "Single-file installer size: $([math]::Round($size / 1GB, 2)) GiB"
+          if ($size -ge 4000000000) { throw "Installer exceeds the safe single-EXE size limit" }
+          Get-FileHash $installer -Algorithm SHA256
+      - name: Upload single EXE (not a ZIP)
+        uses: actions/upload-artifact@v7
         with:
-          name: Neiro-Windows
-          path: dist/Neiro.exe
+          path: dist-installer/Neiro-Full-Offline-Setup.exe
+          archive: false
           if-no-files-found: error
           retention-days: 30
