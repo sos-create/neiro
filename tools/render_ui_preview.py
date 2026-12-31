@@ -34,7 +34,7 @@ def main() -> None:
         main_window = ui.MainWindow()
         from PySide6.QtGui import QFontMetrics
         metrics = QFontMetrics(app.font())
-        if not (metrics.inFont("Я") and metrics.inFont("ё")):
+        if not (metrics.inFontUcs4(ord("Я")) and metrics.inFontUcs4(ord("ё"))):
             raise RuntimeError(f"Selected font does not support Cyrillic: {main_window.ui_font_family}")
         print(f"UI font selected: {main_window.ui_font_family}")
         main_window.resize(1040, 700)
