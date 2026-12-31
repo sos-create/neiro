@@ -164,7 +164,8 @@ class LocalLLM:
 
     def install(self, progress: Progress | None = None) -> None:
         self.download_runtime(progress)
-        self.download_model(progress)
+        if not self.model_path.is_file():
+            self.download_model(progress)
 
     def start(self, progress: Progress | None = None) -> None:
         if not self.model_path.is_file():

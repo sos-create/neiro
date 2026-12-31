@@ -386,9 +386,12 @@ class MainWindow(QMainWindow):
         splitter.setSizes([280, 840])
 
     def _update_model_status(self):
-        if self.llm.model_path.is_file():
-            self.model_status.setText(f"{self.llm.model_path.name} установлена")
-            self.model_button.setText("Модель установлена")
+        if self.llm.model_path.is_file() and self.llm.ready:
+            self.model_status.setText(f"{self.llm.model_path.name} • модель и CPU-движок готовы")
+            self.model_button.setText("Модель готова")
+        elif self.llm.model_path.is_file():
+            self.model_status.setText(f"{self.llm.model_path.name} найдена; CPU-движок ещё не установлен")
+            self.model_button.setText("Скачать CPU-движок")
         else:
             self.model_status.setText("Модель ещё не скачана")
             self.model_button.setText("Скачать модель текста (~1,2 ГБ)")
@@ -522,9 +525,13 @@ class MainWindow(QMainWindow):
         dialog.exec()
 
     def install_text_model(self):
+        if self.llm.model_path.is_file():
+            details = "Нужно скачать около 28 МБ CPU-движка. Выбранная GGUF-модель останется на своём месте."
+        else:
+            details = "Нужно скачать около 1,2 ГБ весов Qwen3 1.7B Q4_K_M и около 28 МБ CPU-движка."
         answer = QMessageBox.question(
-            self, "Скачать локальную модель?",
-            "Нужно скачать около 1,2 ГБ весов модели и около 28 МБ CPU-движка. После этого текстовый чат сможет работать без интернета. Продолжить?",
+            self, "Подготовить локальную модель?",
+            details + " После этого текстовый чат сможет работать без интернета. Продолжить?",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
         )
         if answer != QMessageBox.StandardButton.Yes:
