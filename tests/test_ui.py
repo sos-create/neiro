@@ -48,14 +48,16 @@ def test_image_dialog_renders_controls_and_safe_mode(qapp, tmp_path, monkeypatch
     qapp.processEvents()
 
     for widget_name in (
-        "model_status", "prepare_button", "custom_button", "prompt",
+        "model_status", "prepare_button", "prompt", "negative_prompt",
         "source_button", "clear_source_button", "strength",
         "preview", "status", "generate_button", "save_button",
     ):
         assert getattr(dialog, widget_name).isVisible(), f"{widget_name} is not visible"
 
     labels = [label.text() for label in dialog.findChildren(ui.QLabel)]
-    assert any("384×384" in label and "RAM" in label for label in labels)
+    assert any("512×512" in label and "RAM" in label for label in labels)
+    assert not hasattr(dialog, "custom_button")
+    assert "DreamShaper 8" in dialog.model_status.text()
     assert not dialog.save_button.isEnabled()
     dialog.close()
     parent.close()
