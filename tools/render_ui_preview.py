@@ -9,12 +9,19 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtWidgets import QApplication
 
 import neiro.ui as ui
+import neiro.engines as engines
+import neiro.image_tools as image_tools
 
 
 def main() -> None:
     output = Path("artifacts") / "ui"
     output.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="neiro-ui-preview-") as temp:
+        bundle = Path(__file__).resolve().parents[1] / "bundle"
+        engines.BUNDLED_MODELS_DIR = bundle / "models"
+        engines.BUNDLED_RUNTIME_DIR = bundle / "runtime"
+        image_tools.BUNDLED_MODELS_DIR = bundle / "models"
+        image_tools.BUNDLED_RUNTIME_DIR = bundle / "runtime"
         ui.DATA_DIR = Path(temp) / "data"
         ui.DATA_DIR.mkdir(parents=True, exist_ok=True)
 
