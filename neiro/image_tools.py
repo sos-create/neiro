@@ -292,7 +292,7 @@ class ImageEngine:
 
         args = [
             str(cli), "-M", "dgl", "--script", str(script),
-            "--threads", str(IMAGE_CPU_THREADS), "--disable-prefetch",
+            "--threads", str(IMAGE_CPU_THREADS), "--max-ram", "3.5", "--disable-prefetch",
             "--dgl-arg", f"model_path={model.as_posix()}",
             "--dgl-arg", f"output_path={output_pattern}",
             "--dgl-arg", f"prompt={prompt}",
