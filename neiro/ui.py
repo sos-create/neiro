@@ -67,6 +67,10 @@ class ImageDialog(QDialog):
         self.prepare_button = QPushButton("Скачать Uncensored SD1.5 + LCM-LoRA (~2,3 ГБ)")
         self.prepare_button.clicked.connect(self.prepare_generator)
         model_row.addWidget(self.prepare_button)
+        if self.engine._model_is_ready() and self.engine._find_cli() and self.engine.lcm_lora_path.is_file():
+            self.prepare_button.setText("Модель уже встроена — готово")
+            self.prepare_button.setEnabled(False)
+            self.status.setText("Модель изображений, LCM-LoRA и CPU-движок уже установлены вместе с Neiro.")
         self.custom_button = QPushButton("Выбрать свой checkpoint")
         self.custom_button.clicked.connect(self.choose_model)
         model_row.addWidget(self.custom_button)
@@ -129,7 +133,7 @@ class ImageDialog(QDialog):
         if self.engine.custom_model:
             return f"Checkpoint: {self.engine.custom_model}"
         if self.engine._model_is_ready():
-            return "SD1.5 Uncensored Photoreal готова."
+            return "SD1.5 Uncensored Photoreal встроена в приложение и готова."
         return "Модель ещё не скачана. Основная модель — SD1.5 Uncensored Photoreal."
 
     def _source_label(self) -> str:
@@ -399,14 +403,17 @@ class MainWindow(QMainWindow):
 
     def _update_model_status(self):
         if self.llm.model_path.is_file() and self.llm.ready:
-            self.model_status.setText(f"{self.llm.model_path.name} • модель и CPU-движок готовы")
-            self.model_button.setText("Модель готова")
+            self.model_status.setText(f"{self.llm.model_path.name} • текстовая модель и CPU-движок встроены")
+            self.model_button.setText("Текстовая модель встроена")
+            self.model_button.setEnabled(False)
         elif self.llm.model_path.is_file():
             self.model_status.setText(f"{self.llm.model_path.name} найдена; CPU-движок ещё не установлен")
             self.model_button.setText("Скачать CPU-движок")
+            self.model_button.setEnabled(True)
         else:
             self.model_status.setText("Модель ещё не скачана")
             self.model_button.setText("Скачать модель текста (~1,2 ГБ)")
+            self.model_button.setEnabled(True)
 
     def choose_text_model(self):
         path, _ = QFileDialog.getOpenFileName(
