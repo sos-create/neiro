@@ -4,10 +4,13 @@ import shutil
 import subprocess
 import time
 from pathlib import Path
+from uuid import uuid4
 from typing import Callable
 
 import requests
 from huggingface_hub import snapshot_download
+from PySide6.QtCore import QSize
+from PySide6.QtGui import QImageReader
 
 from .engines import _download, _safe_extract
 from .paths import BUNDLED_MODELS_DIR, BUNDLED_RUNTIME_DIR, DATA_DIR, GENERATED_DIR, MODELS_DIR, RUNTIME_DIR
@@ -51,6 +54,8 @@ MAX_IMAGE_SIDE = 384
 IMAGE_DIMENSION_MULTIPLE = 64
 IMAGE_CPU_THREADS = 2
 IMAGE_MIN_FREE_RAM_GIB = 4.0
+MAX_SOURCE_IMAGE_BYTES = 30 * 1024 * 1024
+MAX_SOURCE_IMAGE_PIXELS = 80_000_000
 
 TXT2IMG_DGL = r'''
 var {
@@ -152,6 +157,44 @@ fn main() {
     return {output_path = saved_path}
 }
 '''
+
+
+def prepare_source_image(source: str | Path) -> tuple[Path, bool]:
+    """Validate and downscale source images before the diffusion process reads them."""
+    source_path = Path(source).expanduser().resolve()
+    if not source_path.is_file():
+        raise FileNotFoundError(source_path)
+    if source_path.stat().st_size > MAX_SOURCE_IMAGE_BYTES:
+        raise ValueError("Исходное изображение больше 30 МБ. Уменьши файл и повтори попытку.")
+
+    reader = QImageReader(str(source_path))
+    reader.setAutoTransform(True)
+    original_size = reader.size()
+    if not original_size.isValid() or original_size.width() <= 0 or original_size.height() <= 0:
+        raise ValueError(f"Не удалось определить размер исходного изображения: {reader.errorString()}")
+    pixels = original_size.width() * original_size.height()
+    if pixels > MAX_SOURCE_IMAGE_PIXELS:
+        raise ValueError("Исходное изображение превышает ограничение 80 мегапикселей.")
+
+    longest_side = max(original_size.width(), original_size.height())
+    if longest_side <= MAX_IMAGE_SIDE:
+        return source_path, False
+
+    scale = MAX_IMAGE_SIDE / longest_side
+    reader.setScaledSize(QSize(
+        max(1, round(original_size.width() * scale)),
+        max(1, round(original_size.height() * scale)),
+    ))
+    image = reader.read()
+    if image.isNull():
+        raise ValueError(f"Не удалось прочитать исходное изображение: {reader.errorString()}")
+
+    cache_dir = DATA_DIR / "source-cache"
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    prepared_path = cache_dir / f"neiro-source-{uuid4().hex}.png"
+    if not image.save(str(prepared_path), "PNG"):
+        raise RuntimeError("Не удалось подготовить уменьшенную копию исходного изображения.")
+    return prepared_path, True
 
 
 class ImageEngine:
@@ -290,47 +333,51 @@ class ImageEngine:
         method = "lcm" if use_lcm else "euler_a"
         scheduler = "lcm" if use_lcm else "discrete"
 
-        args = [
-            str(cli), "-M", "dgl", "--script", str(script),
-            "--threads", str(IMAGE_CPU_THREADS), "--max-ram", "3.5", "--disable-prefetch",
-            "--dgl-arg", f"model_path={model.as_posix()}",
-            "--dgl-arg", f"output_path={output_pattern}",
-            "--dgl-arg", f"prompt={prompt}",
-            "--dgl-arg", f"steps={effective_steps}",
-            "--dgl-arg", f"cfg_scale={cfg_scale}",
-            "--dgl-arg", f"method={method}",
-            "--dgl-arg", f"scheduler={scheduler}",
-            "--dgl-arg", f"use_lcm={'true' if use_lcm else 'false'}",
-            "--dgl-arg", "rng_type=cpu",
-            "--dgl-arg", f"seed={int(time.time()) % 2147483647}",
-        ]
-        if use_lcm:
-            args.extend(["--dgl-arg", f"lora_path={self.lcm_lora_path.as_posix()}"])
-        if source_image:
-            source = Path(source_image).expanduser().resolve()
-            if not source.is_file():
-                raise FileNotFoundError(source)
-            args.extend([
-                "--dgl-arg", f"input_image_path={source.as_posix()}",
-                "--dgl-arg", f"strength={max(0.05, min(float(strength), 1.0)):.2f}",
-            ])
-        if progress:
-            profile = "LCM-LoRA, 4-bit U-Net / 8-bit text encoder" if use_lcm else "обычный SD1.5 sampler"
-            progress(f"Генерация на CPU ({profile}). На N150 это может занять много времени…")
-        creation_flags = low_priority_creation_flags()
-        completed = subprocess.run(
-            args, cwd=DATA_DIR, text=True, capture_output=True,
-            encoding="utf-8", errors="replace", timeout=3600,
-            creationflags=creation_flags,
-        )
-        if completed.returncode != 0:
-            detail = (completed.stderr or completed.stdout or "sd-cli завершился с ошибкой")[-3000:]
-            raise RuntimeError(f"Генератор изображений завершился с кодом {completed.returncode}:\n{detail}")
-        candidates = sorted(
-            GENERATED_DIR.glob(f"neiro-{stamp}_*.png"),
-            key=lambda item: item.stat().st_mtime,
-            reverse=True,
-        )
-        if not candidates:
-            raise RuntimeError("Генератор завершился, но PNG-файл не найден.")
-        return candidates[0]
+        prepared_source: Path | None = None
+        cleanup_source = False
+        try:
+            args = [
+                str(cli), "-M", "dgl", "--script", str(script),
+                "--threads", str(IMAGE_CPU_THREADS), "--max-ram", "3.5", "--disable-prefetch",
+                "--dgl-arg", f"model_path={model.as_posix()}",
+                "--dgl-arg", f"output_path={output_pattern}",
+                "--dgl-arg", f"prompt={prompt}",
+                "--dgl-arg", f"steps={effective_steps}",
+                "--dgl-arg", f"cfg_scale={cfg_scale}",
+                "--dgl-arg", f"method={method}",
+                "--dgl-arg", f"scheduler={scheduler}",
+                "--dgl-arg", f"use_lcm={'true' if use_lcm else 'false'}",
+                "--dgl-arg", "rng_type=cpu",
+                "--dgl-arg", f"seed={int(time.time()) % 2147483647}",
+            ]
+            if use_lcm:
+                args.extend(["--dgl-arg", f"lora_path={self.lcm_lora_path.as_posix()}"])
+            if source_image:
+                prepared_source, cleanup_source = prepare_source_image(source_image)
+                args.extend([
+                    "--dgl-arg", f"input_image_path={prepared_source.as_posix()}",
+                    "--dgl-arg", f"strength={max(0.05, min(float(strength), 1.0)):.2f}",
+                ])
+            if progress:
+                profile = "LCM-LoRA, 4-bit U-Net / 8-bit text encoder" if use_lcm else "обычный SD1.5 sampler"
+                progress(f"Генерация на CPU ({profile}). На N150 это может занять много времени…")
+            creation_flags = low_priority_creation_flags()
+            completed = subprocess.run(
+                args, cwd=DATA_DIR, text=True, capture_output=True,
+                encoding="utf-8", errors="replace", timeout=1800,
+                creationflags=creation_flags,
+            )
+            if completed.returncode != 0:
+                detail = (completed.stderr or completed.stdout or "sd-cli завершился с ошибкой")[-3000:]
+                raise RuntimeError(f"Генератор изображений завершился с кодом {completed.returncode}:\n{detail}")
+            candidates = sorted(
+                GENERATED_DIR.glob(f"neiro-{stamp}_*.png"),
+                key=lambda item: item.stat().st_mtime,
+                reverse=True,
+            )
+            if not candidates:
+                raise RuntimeError("Генератор завершился, но PNG-файл не найден.")
+            return candidates[0]
+        finally:
+            if cleanup_source and prepared_source is not None:
+                prepared_source.unlink(missing_ok=True)
