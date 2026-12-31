@@ -19,8 +19,8 @@ CloseApplications=yes
 RestartIfNeededByRun=no
 OutputDir=..\dist-installer
 OutputBaseFilename=Neiro-Full-Offline-Setup
-Compression=lzma2/ultra64
-SolidCompression=yes
+Compression=none
+SolidCompression=no
 DiskSpanning=no
 UninstallDisplayIcon={app}\{#MyAppExeName}
 
