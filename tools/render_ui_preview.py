@@ -20,7 +20,8 @@ import neiro.image_tools as image_tools
 def main() -> None:
     output = Path("artifacts") / "ui"
     output.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix="neiro-ui-preview-") as temp:
+    temp = tempfile.mkdtemp(prefix="neiro-ui-preview-")
+    try:
         bundle = Path(__file__).resolve().parents[1] / "bundle"
         engines.BUNDLED_MODELS_DIR = bundle / "models"
         engines.BUNDLED_RUNTIME_DIR = bundle / "runtime"
@@ -47,6 +48,9 @@ def main() -> None:
         dialog.close()
         main_window.close()
         app.processEvents()
+    finally:
+        # Windows may keep Qt/SQLite handles open until process shutdown.
+        # The runner is disposable, so let its temp directory be reclaimed then.
 
 
 if __name__ == "__main__":
