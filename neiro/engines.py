@@ -179,7 +179,7 @@ class LocalLLM:
             self.stop()
         args = [
             str(server), "--model", str(self.model_path),
-            "--host", "127.0.0.1", "--port", str(SERVER_PORT),
+            "--host", "127.0.0.1", "--port", str(SERVER_PORT), "--alias", "neiro",
             "--ctx-size", "3072", "--threads", "4", "--threads-batch", "4",
             "--batch-size", "256", "--ubatch-size", "128", "--n-gpu-layers", "0",
         ]
@@ -211,7 +211,7 @@ class LocalLLM:
     def chat(self, messages: list[dict[str, str]], progress: Progress | None = None) -> str:
         self.start(progress)
         payload = {
-            "model": MODEL_REPO,
+            "model": "neiro",
             "messages": messages,
             "temperature": 0.7,
             "top_p": 0.9,

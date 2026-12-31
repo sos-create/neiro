@@ -183,7 +183,10 @@ class ImageEngine:
 
     def prepare(self, progress: Progress | None = None) -> None:
         self.download_runtime(progress)
-        self.download_model(progress)
+        if self.custom_model is None:
+            self.download_model(progress)
+        elif progress:
+            progress("Используется выбранный checkpoint; скачивание стандартной SD 1.5 пропущено.")
 
     def generate(
         self,
@@ -204,10 +207,10 @@ class ImageEngine:
         GENERATED_DIR.mkdir(parents=True, exist_ok=True)
         script = DATA_DIR / ("img2img.dgl" if source_image else "txt2img.dgl")
         script.write_text(IMG2IMG_DGL if source_image else TXT2IMG_DGL, encoding="utf-8")
-        output_pattern = str(GENERATED_DIR / f"neiro-{stamp}_%05d.png")
+        output_pattern = (GENERATED_DIR / f"neiro-{stamp}_%05d.png").as_posix()
         args = [
             str(cli), "-M", "dgl", "--script", str(script),
-            "--dgl-arg", f"model_path={model}",
+            "--dgl-arg", f"model_path={model.as_posix()}",
             "--dgl-arg", f"output_path={output_pattern}",
             "--dgl-arg", f"prompt={prompt}",
             "--dgl-arg", f"steps={max(4, min(int(steps), 30))}",
@@ -219,7 +222,7 @@ class ImageEngine:
             if not source.is_file():
                 raise FileNotFoundError(source)
             args.extend([
-                "--dgl-arg", f"input_image_path={source}",
+                "--dgl-arg", f"input_image_path={source.as_posix()}",
                 "--dgl-arg", f"strength={max(0.05, min(float(strength), 1.0)):.2f}",
             ])
         if progress:

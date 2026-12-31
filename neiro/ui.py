@@ -144,6 +144,7 @@ class ImageDialog(QDialog):
             try:
                 self.engine.set_custom_model(path)
                 self.model_status.setText(self._model_state())
+                self.prepare_button.setText("Скачать CPU-движок (без SD 1.5)" if self.engine.model_path.exists() else "Скачать движок + SD 1.5")
                 self.status.setText("Используется выбранный checkpoint.")
             except Exception as exc:
                 QMessageBox.warning(self, "Не удалось выбрать модель", str(exc))
@@ -184,6 +185,7 @@ class ImageDialog(QDialog):
         self.prepare_button.setEnabled(True)
         self.generate_button.setEnabled(True)
         self.model_status.setText(self._model_state())
+        self.prepare_button.setText("Генератор подготовлен")
         self.status.setText("Генератор подготовлен. Теперь можно работать офлайн.")
 
     def _failed(self, error: str):
