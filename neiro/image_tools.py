@@ -77,11 +77,11 @@ fn main() {
     base_model = load_unet(model_path, family = "sd1", wtype = "q4_K")
     base_text = load_text_encoder(model_path, family = "sd1", wtype = "q8_0")
     vae = load_vae(model_path, family = "sd1")
-    if use_lcm {
-        lora = load_lora(lora_path)
-        model = apply_lora(base_model, lora, weight = 1.0)
+    model = if use_lcm {
+        loras = load_loras([lora_path])
+        apply_loras(base_model, loras, weights = [1.0])
     } else {
-        model = base_model
+        base_model
     }
     positive = encode_prompt(base_text, prompt, width = width, height = height)
     predict = predictor(model, positive)
@@ -136,11 +136,11 @@ fn main() {
     base_model = load_unet(model_path, family = "sd1", wtype = "q4_K")
     base_text = load_text_encoder(model_path, family = "sd1", wtype = "q8_0")
     vae = load_vae(model_path, family = "sd1")
-    if use_lcm {
-        lora = load_lora(lora_path)
-        model = apply_lora(base_model, lora, weight = 1.0)
+    model = if use_lcm {
+        loras = load_loras([lora_path])
+        apply_loras(base_model, loras, weights = [1.0])
     } else {
-        model = base_model
+        base_model
     }
     encode_rng = make_rng(rng_type, seed = seed)
     source = fit_canvas(input_image, width, height, mode = "nearest")
