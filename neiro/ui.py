@@ -10,7 +10,7 @@ from uuid import uuid4
 from PySide6.QtCore import QThread, Signal, Qt, QUrl
 from PySide6.QtGui import QDesktopServices, QPixmap
 from PySide6.QtWidgets import (
-    QCheckBox, QDialog, QFileDialog, QInputDialog, QHBoxLayout, QLabel, QListWidget,
+    QApplication, QCheckBox, QDialog, QFileDialog, QInputDialog, QHBoxLayout, QLabel, QListWidget,
     QListWidgetItem, QMainWindow, QMessageBox, QPushButton, QScrollArea,
     QSizePolicy, QSlider, QTextBrowser, QTextEdit, QVBoxLayout, QWidget,
     QSplitter, QFrame, QLineEdit,
@@ -46,6 +46,7 @@ class ImageDialog(QDialog):
         self.setWindowTitle("Neiro — генерация и редактирование")
         self.resize(820, 650)
         self.engine = ImageEngine()
+        self.text_engine = getattr(parent, "llm", None)
         self.source_image = initial_image
         self.generated_path: Path | None = None
         self.worker: Worker | None = None
@@ -53,7 +54,8 @@ class ImageDialog(QDialog):
         root = QVBoxLayout(self)
         intro = QLabel(
             "Локальная генерация через SD1.5 Uncensored Photoreal. В Neiro нет отдельного фильтра готовых изображений. "
-            "LCM-LoRA уменьшает число шагов до 4; на Intel N150 CPU-генерация всё равно может быть медленной."
+            "Экономный режим: максимум 384×384, 2 CPU-потока и проверка свободной RAM перед запуском. "
+            "Генератор запускается по очереди с текстовым чатом, чтобы не перегружать ноутбук."
         )
         intro.setWordWrap(True)
         intro.setObjectName("muted")
@@ -178,24 +180,26 @@ class ImageDialog(QDialog):
         )
         if answer != QMessageBox.StandardButton.Yes:
             return
-        self.prepare_button.setEnabled(False)
-        self.generate_button.setEnabled(False)
-        self.worker = Worker(lambda report: self.engine.prepare(report))
+        self._set_busy(True)
+        def task(report):
+            if self.text_engine:
+                report("Освобождаю RAM: останавливаю текстовую модель…")
+                self.text_engine.stop()
+            return self.engine.prepare(report)
+        self.worker = Worker(task)
         self.worker.progress.connect(self.status.setText)
         self.worker.succeeded.connect(self._prepared)
         self.worker.failed.connect(self._failed)
         self.worker.start()
 
     def _prepared(self, _result):
-        self.prepare_button.setEnabled(True)
-        self.generate_button.setEnabled(True)
+        self._set_busy(False)
         self.model_status.setText(self._model_state())
         self.prepare_button.setText("Генератор подготовлен")
         self.status.setText("Генератор подготовлен. Теперь можно работать офлайн.")
 
     def _failed(self, error: str):
-        self.prepare_button.setEnabled(True)
-        self.generate_button.setEnabled(True)
+        self._set_busy(False)
         self.status.setText(error.splitlines()[0])
         QMessageBox.critical(self, "Ошибка", error[:2500])
 
@@ -203,16 +207,22 @@ class ImageDialog(QDialog):
         if not self.prompt.toPlainText().strip():
             QMessageBox.information(self, "Нет описания", "Напиши, что нужно создать или изменить.")
             return
-        self.generate_button.setEnabled(False)
+        prompt = self.prompt.toPlainText().strip()
+        source_image = self.source_image
+        strength = self.strength.value() / 100
+        self._set_busy(True)
         self.save_button.setEnabled(False)
 
         def task(report):
+            if self.text_engine:
+                report("Освобождаю RAM: останавливаю текстовую модель…")
+                self.text_engine.stop()
             if self.engine._find_cli() is None:
                 self.engine.download_runtime(report)
             return self.engine.generate(
-                self.prompt.toPlainText(),
-                source_image=self.source_image,
-                strength=self.strength.value() / 100,
+                prompt,
+                source_image=source_image,
+                strength=strength,
                 steps=4,
                 progress=report,
             )
@@ -234,8 +244,19 @@ class ImageDialog(QDialog):
                 )
             )
         self.status.setText(f"Готово: {self.generated_path}")
-        self.generate_button.setEnabled(True)
+        self._set_busy(False)
         self.save_button.setEnabled(True)
+
+    def _set_busy(self, busy: bool):
+        for widget in (
+            self.prepare_button, self.custom_button, self.prompt,
+            self.source_button, self.clear_source_button, self.strength,
+            self.generate_button,
+        ):
+            widget.setEnabled(not busy)
+        if not busy and self.engine._model_is_ready() and self.engine._find_cli() and self.engine.lcm_lora_path.is_file():
+            self.prepare_button.setText("Модель уже встроена — готово")
+            self.prepare_button.setEnabled(False)
 
     def save_image(self):
         if not self.generated_path or not self.generated_path.exists():
@@ -266,8 +287,13 @@ class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
         self.setWindowTitle("Neiro — локальный ИИ")
-        self.resize(1120, 760)
-        self.setMinimumSize(900, 620)
+        self.resize(1040, 700)
+        self.setMinimumSize(820, 560)
+        screen = QApplication.primaryScreen()
+        if screen:
+            available = screen.availableGeometry()
+            self.resize(min(1120, max(820, available.width() - 80)),
+                        min(760, max(560, available.height() - 80)))
 
         self.store = ChatStore(DATA_DIR / "neiro.sqlite3")
         self.current_chat_id = self.store.ensure_chat()
@@ -288,11 +314,19 @@ class MainWindow(QMainWindow):
                 background: #222b3b; border: 1px solid #35445c; border-radius: 9px;
                 padding: 9px 12px; color: #f2f5fb;
             }
-            QPushButton:hover { background: #2c3a50; }
-            QPushButton:disabled { color: #7c8798; background: #1a202b; }
+            QPushButton:hover { background: #2c3a50; border-color: #54749f; }
+            QPushButton:pressed { background: #182232; }
+            QPushButton:focus { border: 1px solid #76a7ff; }
+            QPushButton:disabled { color: #7c8798; background: #1a202b; border-color: #283243; }
             QTextEdit, QTextBrowser, QListWidget, QLineEdit {
                 background: #151c28; border: 1px solid #2a3649; border-radius: 10px;
                 padding: 9px; selection-background-color: #3b6fc8;
+            }
+            QTextEdit:focus, QLineEdit:focus { border: 1px solid #527db7; }
+            QSplitter::handle { background: #202a39; width: 3px; }
+            QLabel#modeBadge {
+                background: #1b2b40; border: 1px solid #304b6a; border-radius: 8px;
+                padding: 7px 9px; color: #a9cbff; font-weight: 600;
             }
             QListWidget::item { padding: 9px; border-radius: 7px; }
             QListWidget::item:selected { background: #2b3c58; }
@@ -316,6 +350,10 @@ class MainWindow(QMainWindow):
         tagline = QLabel("Локальный ИИ • offline first")
         tagline.setObjectName("muted")
         side.addWidget(tagline)
+        mode_badge = QLabel("ЭКОНОМНЫЙ РЕЖИМ\n2 потока • RAM-защита • 384 px")
+        mode_badge.setObjectName("modeBadge")
+        mode_badge.setWordWrap(True)
+        side.addWidget(mode_badge)
 
         self.new_chat_button = QPushButton("+ Новый чат")
         self.new_chat_button.clicked.connect(self.new_chat)
@@ -602,7 +640,7 @@ class MainWindow(QMainWindow):
         use_web = self.internet_toggle.isChecked()
 
         def task(report):
-            messages = self.store.get_messages(chat_id, limit=30)
+            messages = self.store.get_messages(chat_id, limit=12)
             sources = []
             if use_web and text:
                 report("Поиск информации в интернете…")
@@ -657,6 +695,10 @@ class MainWindow(QMainWindow):
         if hasattr(self, "download_image_button"):
             self.download_image_button.setEnabled(not busy)
         self.input.setEnabled(not busy)
+        for name in ("image_button", "model_button", "custom_model_button", "internet_toggle"):
+            widget = getattr(self, name, None)
+            if widget is not None:
+                widget.setEnabled(not busy)
 
     def _render_chat(self):
         chat = next((item for item in self.store.list_chats() if item["id"] == self.current_chat_id), None)
