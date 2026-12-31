@@ -26,28 +26,18 @@ SD_URL = (
 )
 SD_SHA256 = "3e33a8c40f7527dcf2a9e0942f44df200529badc1ba7e747c3bc023dcd7e4be0"
 
-# Community SD 1.5 fine-tune explicitly published as uncensored/abliterated.
-# Pin to an immutable Hub commit so the downloaded weights do not silently change.
-SD_MODEL_REPO = "Umranz/SD1.5-Uncensored-Photoreal"
-SD_MODEL_REVISION = "39855690690a2894ed0b2ad695c67ddaf6863741"
-SD_MODEL_DIRNAME = "sd15-uncensored-photoreal"
-SD_REQUIRED_FILES = (
-    "model_index.json",
-    "unet/diffusion_pytorch_model.safetensors",
-    "text_encoder/model.safetensors",
-    "vae/diffusion_pytorch_model.safetensors",
+# MeinaMix V11 is an SD 1.5 anime/illustration checkpoint. The original publisher's
+# model card documents OpenRAIL-M; the exact file is pinned by SHA256 below.
+SD_MODEL_REPO = "Meina/MeinaMix_V11"
+SD_MODEL_DOWNLOAD_REPO = "digiplay/MeinaMix_v11"
+SD_MODEL_REVISION = "85dd7bf"
+SD_MODEL_FILENAME = "meinamix_meinaV11.safetensors"
+SD_MODEL_URL = (
+    "https://huggingface.co/digiplay/MeinaMix_v11/resolve/"
+    f"{SD_MODEL_REVISION}/{SD_MODEL_FILENAME}"
 )
-
-# Official SD 1.5 LCM adapter. The stable-diffusion.cpp guide recommends
-# 2–8 steps with CFG 1 for LCM-LoRA.
-LCM_LORA_URL = (
-    "https://huggingface.co/latent-consistency/lcm-lora-sdv1-5/"
-    "resolve/d8c735b2d28c82270200ac4499ae88b03be2b23b/"
-    "pytorch_lora_weights.safetensors"
-)
-LCM_LORA_SHA256 = "8f90d840e075ff588a58e22c6586e2ae9a6f7922996ee6649a7f01072333afe4"
-LCM_LORA_FILENAME = "lcm-lora-sdv1-5.safetensors"
-LCM_LORA_PATH = MODELS_DIR / "loras" / LCM_LORA_FILENAME
+SD_MODEL_SHA256 = "54ef3e3610eee7f0f6c9f9b82eee26aa404598512d800494d1db344e3bc560b1"
+SD_MODEL_DIRNAME = "meinamix-meina-v11"
 
 # Safe low-memory profile for Intel N150-class systems.
 MAX_IMAGE_SIDE = 384
@@ -59,37 +49,33 @@ MAX_SOURCE_IMAGE_PIXELS = 80_000_000
 
 TXT2IMG_DGL = r'''
 var {
-    model_path = "model"
-    lora_path = "lcm.safetensors"
+    model_path = "meinamix_meinaV11.safetensors"
     output_path = "output/neiro_%05d.png"
-    prompt = "a beautiful landscape"
+    prompt = "a beautiful anime illustration"
+    negative_prompt = "worst quality, low quality, blurry, bad anatomy, bad hands, extra fingers, missing fingers, malformed limbs, duplicate, text, watermark"
     seed = 42
     rng_type = "cpu"
-    width = 384
-    height = 384
-    steps = 4
-    cfg_scale = 1.0
-    method = "lcm"
-    scheduler = "lcm"
-    use_lcm = true
+    width = 512
+    height = 512
+    steps = 20
+    cfg_scale = 7.0
+    method = "euler_a"
+    scheduler = "discrete"
 }
 fn main() {
-    base_model = load_unet(model_path, family = "sd1", wtype = "q4_K")
-    base_text = load_text_encoder(model_path, family = "sd1", wtype = "q8_0")
+    model = load_unet(model_path, family = "sd1", wtype = "q4_K")
+    text = load_text_encoder(model_path, family = "sd1", wtype = "q8_0")
     vae = load_vae(model_path, family = "sd1")
-    model = if use_lcm {
-        loras = load_loras([lora_path])
-        apply_loras(base_model, loras, weights = [1.0])
-    } else {
-        base_model
-    }
-    positive = encode_prompt(base_text, prompt, width = width, height = height)
-    predict = predictor(model, positive)
+    positive = encode_prompt(text, prompt, width = width, height = height)
+    negative = encode_prompt(text, negative_prompt, width = width, height = height)
+    positive_predictor = predictor(model, positive)
+    negative_predictor = predictor(model, negative)
+    guided = cfg(positive_predictor, negative_predictor, scale = cfg_scale)
     base = tensor::zeros(latent_shape(vae, width = width, height = height))
-    sigmas = make_sigmas(predict, latent = base, steps = steps, scheduler = scheduler)
+    sigmas = make_sigmas(guided, latent = base, steps = steps, scheduler = scheduler)
     rng = make_rng(rng_type, seed = seed)
-    start = add_noise(predict, base, tensor::randn_like(base, rng = rng), sigma = sigmas[0])
-    latent = sample(start, sigmas, predict = predict, method = method, rng = rng)
+    start = add_noise(guided, base, tensor::randn_like(base, rng = rng), sigma = sigmas[0])
+    latent = sample(start, sigmas, predict = guided, method = method, rng = rng)
     image = vae_decode(vae, unet_to_vae_latents(vae, latent))
     saved_path = image::save(output_path, image)
     return {output_path = saved_path}
@@ -98,19 +84,18 @@ fn main() {
 
 IMG2IMG_DGL = r'''
 var {
-    model_path = "model"
-    lora_path = "lcm.safetensors"
+    model_path = "meinamix_meinaV11.safetensors"
     input_image_path = "input.png"
     output_path = "output/neiro_edit_%05d.png"
-    prompt = "make the image cinematic"
+    prompt = "preserve the character identity and composition"
+    negative_prompt = "worst quality, low quality, blurry, bad anatomy, bad hands, extra fingers, missing fingers, malformed limbs, duplicate, text, watermark"
     seed = 42
     rng_type = "cpu"
-    steps = 4
-    strength = 0.45
-    cfg_scale = 1.0
-    method = "lcm"
-    scheduler = "lcm"
-    use_lcm = true
+    steps = 20
+    strength = 0.65
+    cfg_scale = 7.0
+    method = "euler_a"
+    scheduler = "discrete"
 }
 fn fit_canvas(input, width, height, mode) {
     shape = tensor::shape(input)
@@ -130,31 +115,27 @@ fn main() {
     shape = tensor::shape(input_image)
     width = shape[1]
     height = shape[2]
-    base_model = load_unet(model_path, family = "sd1", wtype = "q4_K")
-    base_text = load_text_encoder(model_path, family = "sd1", wtype = "q8_0")
+    model = load_unet(model_path, family = "sd1", wtype = "q4_K")
+    text = load_text_encoder(model_path, family = "sd1", wtype = "q8_0")
     vae = load_vae(model_path, family = "sd1")
-    model = if use_lcm {
-        loras = load_loras([lora_path])
-        apply_loras(base_model, loras, weights = [1.0])
-    } else {
-        base_model
-    }
     encode_rng = make_rng(rng_type, seed = seed)
     source = fit_canvas(input_image, width, height, mode = "nearest")
     base = vae_to_unet_latents(vae, vae_encode(vae, image::to_f32(source, channels = 3), rng = encode_rng))
-    positive = encode_prompt(base_text, prompt, width = width, height = height)
-    predict = predictor(model, positive)
-    full_sigmas = make_sigmas(predict, latent = base, steps = steps, scheduler = scheduler)
+    positive = encode_prompt(text, prompt, width = width, height = height)
+    negative = encode_prompt(text, negative_prompt, width = width, height = height)
+    positive_predictor = predictor(model, positive)
+    negative_predictor = predictor(model, negative)
+    guided = cfg(positive_predictor, negative_predictor, scale = cfg_scale)
+    full_sigmas = make_sigmas(guided, latent = base, steps = steps, scheduler = scheduler)
     sigmas = slice_sigmas_by_strength(full_sigmas, strength)
     rng = make_rng(rng_type, seed = seed)
-    start = add_noise(predict, base, tensor::randn_like(base, rng = rng), sigma = sigmas[0])
-    latent = sample(start, sigmas, predict = predict, method = method, rng = rng)
+    start = add_noise(guided, base, tensor::randn_like(base, rng = rng), sigma = sigmas[0])
+    latent = sample(start, sigmas, predict = guided, method = method, rng = rng)
     image = vae_decode(vae, unet_to_vae_latents(vae, latent))
     saved_path = image::save(output_path, image)
     return {output_path = saved_path}
 }
 '''
-
 
 def prepare_source_image(source: str | Path) -> tuple[Path, bool]:
     """Validate and downscale source images before the diffusion process reads them."""
@@ -201,6 +182,156 @@ def prepare_source_image(source: str | Path) -> tuple[Path, bool]:
     return prepared_path, True
 
 
+class ImageEngine:
+    """Local MeinaMix SD 1.5 image generation/editing on the CPU."""
+
+    def __init__(self):
+        bundled_model = BUNDLED_MODELS_DIR / "checkpoints" / SD_MODEL_FILENAME
+        self.model_path = bundled_model if bundled_model.is_file() else MODELS_DIR / "checkpoints" / SD_MODEL_FILENAME
+        bundled_runtime = BUNDLED_RUNTIME_DIR / "stable-diffusion"
+        self.runtime_dir = (
+            bundled_runtime
+            if bundled_runtime.exists() and any(bundled_runtime.rglob("sd-cli.exe"))
+            else RUNTIME_DIR / "stable-diffusion"
+        )
+        self.custom_model: Path | None = None
+
+    def _find_cli(self) -> Path | None:
+        if not self.runtime_dir.exists():
+            return None
+        found = list(self.runtime_dir.rglob("sd-cli.exe"))
+        return found[0] if found else None
+
+    def _model_is_ready(self) -> bool:
+        if self.custom_model is not None:
+            return self.custom_model.is_file()
+        return self.model_path.is_file()
+
+    def download_runtime(self, progress: Progress | None = None) -> None:
+        if self._find_cli():
+            return
+        archive = RUNTIME_DIR / "stable-diffusion-cpu.zip"
+        if progress:
+            progress("Скачивание CPU-движка stable-diffusion.cpp…")
+        _download(SD_URL, archive, SD_SHA256, progress)
+        temp = RUNTIME_DIR / "sd-extract"
+        shutil.rmtree(temp, ignore_errors=True)
+        _safe_extract(archive, temp)
+        shutil.rmtree(self.runtime_dir, ignore_errors=True)
+        temp.replace(self.runtime_dir)
+        archive.unlink(missing_ok=True)
+        if not self._find_cli():
+            raise RuntimeError("В архиве stable-diffusion.cpp не найден sd-cli.exe")
+
+    def download_model(self, progress: Progress | None = None) -> None:
+        if self._model_is_ready():
+            return
+        if progress:
+            progress("Скачивание MeinaMix V11 для аниме и рисованных персонажей (~2,13 ГБ)…")
+        _download(SD_MODEL_URL, self.model_path, SD_MODEL_SHA256, progress)
+        if not self.model_path.is_file():
+            raise RuntimeError("MeinaMix V11 не скачалась полностью.")
+        if progress:
+            progress("MeinaMix V11 загружена и проверена по SHA256.")
+
+    def set_custom_model(self, path: str | Path | None) -> None:
+        if path is None:
+            self.custom_model = None
+            return
+        candidate = Path(path).expanduser().resolve()
+        if not candidate.is_file():
+            raise FileNotFoundError(candidate)
+        if candidate.suffix.lower() not in {".safetensors", ".ckpt"}:
+            raise ValueError("Для пользовательской модели SD 1.5 выбери .safetensors или .ckpt")
+        self.custom_model = candidate
+
+    def active_model(self) -> Path:
+        candidate = self.custom_model or self.model_path
+        if not candidate.is_file():
+            raise RuntimeError("Сначала скачай MeinaMix V11.")
+        return candidate
+
+    def prepare(self, progress: Progress | None = None) -> None:
+        self.download_runtime(progress)
+        self.download_model(progress)
+
+    def generate(
+        self,
+        prompt: str,
+        source_image: str | Path | None = None,
+        strength: float = 0.65,
+        steps: int = 20,
+        negative_prompt: str = (
+            "worst quality, low quality, blurry, bad anatomy, bad hands, extra fingers, "
+            "missing fingers, malformed limbs, duplicate, text, watermark"
+        ),
+        progress: Progress | None = None,
+    ) -> Path:
+        prompt = prompt.strip()
+        negative_prompt = negative_prompt.strip()
+        if not prompt:
+            raise ValueError("Введите описание изображения.")
+        cli = self._find_cli()
+        if cli is None:
+            raise RuntimeError("Сначала скачайте CPU-движок изображений.")
+        require_available_memory("генерация изображений", IMAGE_MIN_FREE_RAM_GIB)
+        model = self.active_model()
+        stamp = time.strftime("%Y%m%d-%H%M%S")
+        GENERATED_DIR.mkdir(parents=True, exist_ok=True)
+        script = DATA_DIR / ("img2img.dgl" if source_image else "txt2img.dgl")
+        script.write_text(IMG2IMG_DGL if source_image else TXT2IMG_DGL, encoding="utf-8")
+        output_pattern = (GENERATED_DIR / f"neiro-{stamp}_%05d.png").as_posix()
+        effective_steps = max(15, min(int(steps), 30))
+        cfg_scale = 7.0
+
+        prepared_source: Path | None = None
+        cleanup_source = False
+        try:
+            args = [
+                str(cli), "-M", "dgl", "--script", str(script),
+                "--threads", str(IMAGE_CPU_THREADS), "--max-ram", "3.5", "--disable-prefetch",
+                "--dgl-arg", f"model_path={model.as_posix()}",
+                "--dgl-arg", f"output_path={output_pattern}",
+                "--dgl-arg", f"prompt={prompt}",
+                "--dgl-arg", f"negative_prompt={negative_prompt}",
+                "--dgl-arg", f"steps={effective_steps}",
+                "--dgl-arg", f"cfg_scale={cfg_scale}",
+                "--dgl-arg", "method=euler_a",
+                "--dgl-arg", "scheduler=discrete",
+                "--dgl-arg", "rng_type=cpu",
+                "--dgl-arg", f"seed={int(time.time()) % 2147483647}",
+            ]
+            if source_image:
+                prepared_source, cleanup_source = prepare_source_image(source_image)
+                args.extend([
+                    "--dgl-arg", f"input_image_path={prepared_source.as_posix()}",
+                    "--dgl-arg", f"strength={max(0.05, min(float(strength), 1.0)):.2f}",
+                ])
+            if progress:
+                task = "редактирование" if source_image else "генерация"
+                progress(
+                    f"{task.capitalize()} MeinaMix V11 на CPU: 512px, {effective_steps} шагов, "
+                    "Q4_K U-Net / Q8_0 текстовый энкодер. На N150 это может занять время…"
+                )
+            completed = subprocess.run(
+                args, cwd=DATA_DIR, text=True, capture_output=True,
+                encoding="utf-8", errors="replace", timeout=3600,
+                creationflags=low_priority_creation_flags(),
+            )
+            if completed.returncode != 0:
+                detail = (completed.stderr or completed.stdout or "sd-cli завершился с ошибкой")[-3000:]
+                raise RuntimeError(f"Генератор изображений завершился с кодом {completed.returncode}:\n{detail}")
+            candidates = sorted(
+                GENERATED_DIR.glob(f"neiro-{stamp}_*.png"),
+                key=lambda item: item.stat().st_mtime,
+                reverse=True,
+            )
+            if not candidates:
+                raise RuntimeError("Генератор завершился, но PNG-файл не найден.")
+            return candidates[0]
+        finally:
+            if cleanup_source and prepared_source is not None:
+                prepared_source.unlink(missing_ok=True)
 class ImageEngine:
     """Optional CPU image generation/editing through stable-diffusion.cpp."""
 
