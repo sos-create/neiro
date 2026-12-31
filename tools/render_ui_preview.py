@@ -32,6 +32,11 @@ def main() -> None:
 
         app = QApplication.instance() or QApplication(["Neiro-UI-preview"])
         main_window = ui.MainWindow()
+        from PySide6.QtGui import QFontMetrics
+        metrics = QFontMetrics(app.font())
+        if not (metrics.inFont("Я") and metrics.inFont("ё")):
+            raise RuntimeError(f"Selected font does not support Cyrillic: {main_window.ui_font_family}")
+        print(f"UI font selected: {main_window.ui_font_family}")
         main_window.resize(1040, 700)
         main_window.show()
         app.processEvents()
