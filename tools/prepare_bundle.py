@@ -7,8 +7,6 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from huggingface_hub import snapshot_download
-
 from neiro.engines import (
     LLAMA_SHA256,
     LLAMA_URL,
@@ -19,13 +17,12 @@ from neiro.engines import (
     _safe_extract,
 )
 from neiro.image_tools import (
-    LCM_LORA_FILENAME,
-    LCM_LORA_SHA256,
-    LCM_LORA_URL,
-    SD_MODEL_DIRNAME,
+    SD_MODEL_NAME,
     SD_MODEL_REPO,
-    SD_MODEL_REVISION,
-    SD_REQUIRED_FILES,
+    SD_MODEL_FILENAME,
+    SD_MODEL_URL,
+    SD_MODEL_SHA256,
+    SD_MODEL_DIRNAME,
     SD_SHA256,
     SD_URL,
 )
@@ -58,34 +55,20 @@ def main() -> None:
     MODELS.mkdir(parents=True, exist_ok=True)
     RUNTIME.mkdir(parents=True, exist_ok=True)
 
-    image_model = MODELS / SD_MODEL_DIRNAME
-    if not all((image_model / name).is_file() for name in SD_REQUIRED_FILES):
-        print(f"Downloading {SD_MODEL_REPO}@{SD_MODEL_REVISION}...")
-        snapshot_download(
-            repo_id=SD_MODEL_REPO,
-            revision=SD_MODEL_REVISION,
-            local_dir=str(image_model),
-            allow_patterns=[
-                "model_index.json",
-                "README.md",
-                "LICENSE*",
-                "scheduler/*",
-                "text_encoder/*",
-                "tokenizer/*",
-                "unet/*",
-                "vae/*",
-            ],
-        )
-    missing = [name for name in SD_REQUIRED_FILES if not (image_model / name).is_file()]
-    if missing:
-        raise RuntimeError("Image model is incomplete: " + ", ".join(missing))
-    # local_dir uses this only as a resumable-download cache; model payloads
-    # are already materialized in their final folders.
-    shutil.rmtree(image_model / ".cache", ignore_errors=True)
-
-    lora = MODELS / "loras" / LCM_LORA_FILENAME
-    if not lora.is_file():
-        _download(LCM_LORA_URL, lora, LCM_LORA_SHA256)
+    # Keep exactly one bundled image checkpoint. Remove assets from older
+    # Neiro builds so the installer does not silently carry multiple models.
+    shutil.rmtree(MODELS / "sd15-uncensored-photoreal", ignore_errors=True)
+    shutil.rmtree(MODELS / "meinamix-meina-v11", ignore_errors=True)
+    shutil.rmtree(MODELS / "loras", ignore_errors=True)
+    image_checkpoint = MODELS / "checkpoints" / SD_MODEL_FILENAME
+    image_checkpoint.parent.mkdir(parents=True, exist_ok=True)
+    if not image_checkpoint.is_file():
+        print(f"Downloading {SD_MODEL_NAME} from {SD_MODEL_REPO}...")
+        _download(SD_MODEL_URL, image_checkpoint, SD_MODEL_SHA256)
+    if not image_checkpoint.is_file():
+        raise RuntimeError("DreamShaper 8 checkpoint is missing")
+    if image_checkpoint.stat().st_size < 2_000_000_000:
+        raise RuntimeError("DreamShaper 8 checkpoint is unexpectedly small")
 
     text_model = MODELS / MODEL_FILENAME
     if not text_model.is_file():
@@ -96,26 +79,28 @@ def main() -> None:
 
     metadata = BUNDLE / "MODEL_SOURCES.txt"
     metadata.write_text(
-        "Neiro offline bundle\n"
-        f"Image model: {SD_MODEL_REPO}\n"
-        f"Image model revision: {SD_MODEL_REVISION}\n"
-        "Image model license: CreativeML OpenRAIL-M (see the included model card).\n"
-        f"LCM-LoRA: latent-consistency/lcm-lora-sdv1-5 ({LCM_LORA_SHA256})\n"
-        f"Text model: {MODEL_URL}\n"
-        "Text model license and usage conditions: see the publisher's model card.\n"
-        "CPU runtimes: stable-diffusion.cpp and llama.cpp; see their upstream licenses.\n",
+        "Neiro offline bundle\\n"
+        f"Image model: {SD_MODEL_NAME} ({SD_MODEL_REPO})\\n"
+        f"Image model file: {SD_MODEL_FILENAME}\\n"
+        f"Image model SHA256: {SD_MODEL_SHA256}\\n"
+        "Image model license: CreativeML OpenRAIL-M; see the upstream model card.\\n"
+        f"Text model: {MODEL_URL}\\n"
+        "Text model license and usage conditions: see the publisher's model card.\\n"
+        "CPU runtimes: stable-diffusion.cpp and llama.cpp; see their upstream licenses.\\n",
         encoding="utf-8",
     )
 
-    required = [
-        image_model / name for name in SD_REQUIRED_FILES
-    ] + [lora, text_model]
+    required = [image_checkpoint, text_model]
     missing_files = [str(path.relative_to(BUNDLE)) for path in required if not path.is_file()]
     if missing_files:
         raise RuntimeError("Bundle validation failed: " + ", ".join(missing_files))
 
     total = sum(path.stat().st_size for path in BUNDLE.rglob("*") if path.is_file())
+    image_models = list((MODELS / "checkpoints").glob("*.safetensors")) + list((MODELS / "checkpoints").glob("*.ckpt"))
+    if len(image_models) != 1 or image_models[0].name != SD_MODEL_FILENAME:
+        raise RuntimeError(f"Expected exactly one image model, found: {[p.name for p in image_models]}")
     print(f"Offline payload ready: {total / (1024 ** 3):.2f} GiB")
+    print(f"One image model bundled: {SD_MODEL_NAME}")
     print("Both local models and both CPU runtimes are included.")
 
 
