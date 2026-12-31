@@ -11,6 +11,7 @@ from huggingface_hub import snapshot_download
 
 from .engines import _download, _safe_extract
 from .paths import BUNDLED_MODELS_DIR, BUNDLED_RUNTIME_DIR, DATA_DIR, GENERATED_DIR, MODELS_DIR, RUNTIME_DIR
+from .safety import low_priority_creation_flags, require_available_memory
 
 Progress = Callable[[str], None]
 
@@ -45,6 +46,12 @@ LCM_LORA_SHA256 = "8f90d840e075ff588a58e22c6586e2ae9a6f7922996ee6649a7f01072333a
 LCM_LORA_FILENAME = "lcm-lora-sdv1-5.safetensors"
 LCM_LORA_PATH = MODELS_DIR / "loras" / LCM_LORA_FILENAME
 
+# Safe low-memory profile for Intel N150-class systems.
+MAX_IMAGE_SIDE = 384
+IMAGE_DIMENSION_MULTIPLE = 64
+IMAGE_CPU_THREADS = 2
+IMAGE_MIN_FREE_RAM_GIB = 4.0
+
 TXT2IMG_DGL = r'''
 var {
     model_path = "model"
@@ -53,8 +60,8 @@ var {
     prompt = "a beautiful landscape"
     seed = 42
     rng_type = "cpu"
-    width = 512
-    height = 512
+    width = 384
+    height = 384
     steps = 4
     cfg_scale = 1.0
     method = "lcm"
@@ -115,8 +122,12 @@ fn slice_sigmas_by_strength(sigmas, strength) {
 }
 fn main() {
     input_image = image::load(input_image_path)
-    width = tensor::shape(input_image)[1]
-    height = tensor::shape(input_image)[2]
+    shape = tensor::shape(input_image)
+    source_width = shape[1]
+    source_height = shape[2]
+    scale = math::min(384 / source_width, 384 / source_height)
+    width = math::max(64, math::floor(source_width * scale / 64 + 0.5) * 64)
+    height = math::max(64, math::floor(source_height * scale / 64 + 0.5) * 64)
     base_model = load_unet(model_path, family = "sd1", wtype = "q4_K")
     base_text = load_text_encoder(model_path, family = "sd1", wtype = "q8_0")
     vae = load_vae(model_path, family = "sd1")
@@ -266,6 +277,7 @@ class ImageEngine:
         cli = self._find_cli()
         if cli is None:
             raise RuntimeError("Сначала скачайте CPU-движок изображений.")
+        require_available_memory("генерация изображений", IMAGE_MIN_FREE_RAM_GIB)
         model = self.active_model()
         use_lcm = self.custom_model is None and self.lcm_lora_path.is_file()
         stamp = time.strftime("%Y%m%d-%H%M%S")
@@ -273,13 +285,14 @@ class ImageEngine:
         script = DATA_DIR / ("img2img.dgl" if source_image else "txt2img.dgl")
         script.write_text(IMG2IMG_DGL if source_image else TXT2IMG_DGL, encoding="utf-8")
         output_pattern = (GENERATED_DIR / f"neiro-{stamp}_%05d.png").as_posix()
-        effective_steps = max(2, min(int(steps), 8)) if use_lcm else max(12, min(int(steps), 30))
+        effective_steps = max(2, min(int(steps), 4)) if use_lcm else max(8, min(int(steps), 12))
         cfg_scale = 1.0 if use_lcm else 7.0
         method = "lcm" if use_lcm else "euler_a"
         scheduler = "lcm" if use_lcm else "discrete"
 
         args = [
             str(cli), "-M", "dgl", "--script", str(script),
+            "--threads", str(IMAGE_CPU_THREADS), "--disable-prefetch",
             "--dgl-arg", f"model_path={model.as_posix()}",
             "--dgl-arg", f"output_path={output_pattern}",
             "--dgl-arg", f"prompt={prompt}",
@@ -304,7 +317,7 @@ class ImageEngine:
         if progress:
             profile = "LCM-LoRA, 4-bit U-Net / 8-bit text encoder" if use_lcm else "обычный SD1.5 sampler"
             progress(f"Генерация на CPU ({profile}). На N150 это может занять много времени…")
-        creation_flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        creation_flags = low_priority_creation_flags()
         completed = subprocess.run(
             args, cwd=DATA_DIR, text=True, capture_output=True,
             encoding="utf-8", errors="replace", timeout=3600,
