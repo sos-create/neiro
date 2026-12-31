@@ -10,7 +10,7 @@ from uuid import uuid4
 from PySide6.QtCore import QThread, Signal, Qt, QUrl
 from PySide6.QtGui import QDesktopServices, QPixmap
 from PySide6.QtWidgets import (
-    QCheckBox, QDialog, QFileDialog, QHBoxLayout, QLabel, QListWidget,
+    QCheckBox, QDialog, QFileDialog, QInputDialog, QHBoxLayout, QLabel, QListWidget,
     QListWidgetItem, QMainWindow, QMessageBox, QPushButton, QScrollArea,
     QSizePolicy, QSlider, QTextBrowser, QTextEdit, QVBoxLayout, QWidget,
     QSplitter, QFrame, QLineEdit,
