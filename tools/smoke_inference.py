@@ -84,7 +84,22 @@ def main() -> None:
             raise RuntimeError(f"Image exceeds the 384px resource cap: {width}x{height}")
         print(f"[image] inference OK: {width}x{height}, {len(payload)} bytes")
 
-    print("Neiro text and image integration smoke tests passed.")
+        edited = image_engine.generate(
+            "keep the apple composition and make the light softer",
+            source_image=image,
+            strength=0.25,
+            steps=4,
+            progress=lambda message: print(f"[edit] {message}"),
+        )
+        edited_payload = edited.read_bytes()
+        if len(edited_payload) < 24 or edited_payload[:8] != b"\x89PNG\r\n\x1a\n":
+            raise RuntimeError("SD1.5 image editing did not produce a valid PNG")
+        edit_width, edit_height = struct.unpack(">II", edited_payload[16:24])
+        if max(edit_width, edit_height) > 384:
+            raise RuntimeError(f"Edited image exceeds the 384px resource cap: {edit_width}x{edit_height}")
+        print(f"[edit] inference OK: {edit_width}x{edit_height}, {len(edited_payload)} bytes")
+
+    print("Neiro text, image generation and image editing integration tests passed.")
 
 
 if __name__ == "__main__":
