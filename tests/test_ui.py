@@ -49,7 +49,8 @@ def test_image_dialog_renders_controls_and_safe_mode(qapp, tmp_path, monkeypatch
     ):
         assert getattr(dialog, widget_name).isVisible(), f"{widget_name} is not visible"
 
-    assert "384×384" in dialog.findChild(ui.QLabel).text() or "2 CPU-потока" in dialog.findChild(ui.QLabel).text()
+    labels = [label.text() for label in dialog.findChildren(ui.QLabel)]
+    assert any("384×384" in label and "RAM" in label for label in labels)
     assert not dialog.save_button.isEnabled()
     dialog.close()
     parent.close()
