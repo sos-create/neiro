@@ -1,0 +1,619 @@
+from __future__ import annotations
+
+import html
+import shutil
+import sys
+import traceback
+from pathlib import Path
+from uuid import uuid4
+
+from PySide6.QtCore import QThread, Signal, Qt, QUrl
+from PySide6.QtGui import QDesktopServices, QPixmap
+from PySide6.QtWidgets import (
+    QCheckBox, QDialog, QFileDialog, QHBoxLayout, QLabel, QListWidget,
+    QListWidgetItem, QMainWindow, QMessageBox, QPushButton, QScrollArea,
+    QSizePolicy, QSlider, QTextBrowser, QTextEdit, QVBoxLayout, QWidget,
+    QSplitter, QFrame, QLineEdit,
+)
+
+from .engines import LocalLLM
+from .image_tools import ImageEngine
+from .paths import ATTACHMENTS_DIR, DATA_DIR, GENERATED_DIR
+from .storage import ChatStore
+from .web_search import search_web
+
+
+class Worker(QThread):
+    succeeded = Signal(object)
+    failed = Signal(str)
+    progress = Signal(str)
+
+    def __init__(self, task):
+        super().__init__()
+        self.task = task
+
+    def run(self):
+        try:
+            self.succeeded.emit(self.task(self.progress.emit))
+        except Exception as exc:
+            self.failed.emit(f"{exc}\n\n{traceback.format_exc(limit=3)}")
+
+
+class ImageDialog(QDialog):
+    def __init__(self, parent=None, initial_image: str | None = None):
+        super().__init__(parent)
+        self.setWindowTitle("Neiro — генерация и редактирование")
+        self.resize(820, 650)
+        self.engine = ImageEngine()
+        self.source_image = initial_image
+        self.generated_path: Path | None = None
+        self.worker: Worker | None = None
+
+        root = QVBoxLayout(self)
+        intro = QLabel(
+            "Локальная генерация через stable-diffusion.cpp. Работает на CPU и не требует видеокарты. "
+            "На Intel N150 генерация может быть очень медленной."
+        )
+        intro.setWordWrap(True)
+        intro.setObjectName("muted")
+        root.addWidget(intro)
+
+        self.model_status = QLabel(self._model_state())
+        self.model_status.setObjectName("muted")
+        root.addWidget(self.model_status)
+
+        model_row = QHBoxLayout()
+        self.prepare_button = QPushButton("Скачать движок + SD 1.5 (несколько ГБ)")
+        self.prepare_button.clicked.connect(self.prepare_generator)
+        model_row.addWidget(self.prepare_button)
+        self.custom_button = QPushButton("Выбрать свой checkpoint")
+        self.custom_button.clicked.connect(self.choose_model)
+        model_row.addWidget(self.custom_button)
+        root.addLayout(model_row)
+
+        self.prompt = QTextEdit()
+        self.prompt.setPlaceholderText("Опиши, что нужно создать или как изменить исходное изображение…")
+        self.prompt.setFixedHeight(90)
+        root.addWidget(self.prompt)
+
+        source_row = QHBoxLayout()
+        self.source_label = QLabel(self._source_label())
+        self.source_label.setObjectName("muted")
+        source_row.addWidget(self.source_label, 1)
+        self.source_button = QPushButton("Выбрать исходное изображение")
+        self.source_button.clicked.connect(self.choose_source)
+        source_row.addWidget(self.source_button)
+        self.clear_source_button = QPushButton("Без исходника")
+        self.clear_source_button.clicked.connect(self.clear_source)
+        source_row.addWidget(self.clear_source_button)
+        root.addLayout(source_row)
+
+        options = QHBoxLayout()
+        options.addWidget(QLabel("Сила изменения"))
+        self.strength = QSlider(Qt.Orientation.Horizontal)
+        self.strength.setRange(5, 100)
+        self.strength.setValue(45)
+        options.addWidget(self.strength, 1)
+        self.strength_label = QLabel("0.45")
+        self.strength.valueChanged.connect(lambda value: self.strength_label.setText(f"{value / 100:.2f}"))
+        options.addWidget(self.strength_label)
+        options.addWidget(QLabel("Шаги: 16"))
+        root.addLayout(options)
+
+        self.preview = QLabel("Здесь появится результат")
+        self.preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.preview.setMinimumHeight(220)
+        self.preview.setObjectName("preview")
+        root.addWidget(self.preview, 1)
+
+        self.status = QLabel("Генератор не загружает модель без твоего действия.")
+        self.status.setWordWrap(True)
+        self.status.setObjectName("muted")
+        root.addWidget(self.status)
+
+        buttons = QHBoxLayout()
+        self.generate_button = QPushButton("Создать изображение" if not self.source_image else "Изменить изображение")
+        self.generate_button.clicked.connect(self.generate)
+        buttons.addWidget(self.generate_button)
+        self.save_button = QPushButton("Сохранить PNG…")
+        self.save_button.setEnabled(False)
+        self.save_button.clicked.connect(self.save_image)
+        buttons.addWidget(self.save_button)
+        close_button = QPushButton("Закрыть")
+        close_button.clicked.connect(self.close)
+        buttons.addWidget(close_button)
+        root.addLayout(buttons)
+
+    def _model_state(self) -> str:
+        if self.engine.custom_model:
+            return f"Checkpoint: {self.engine.custom_model}"
+        if self.engine.model_path.exists():
+            return "SD 1.5 checkpoint найден."
+        return "SD 1.5 пока не скачан. Можно выбрать собственный checkpoint."
+
+    def _source_label(self) -> str:
+        return f"Исходник: {Path(self.source_image).name}" if self.source_image else "Исходное изображение не выбрано"
+
+    def choose_model(self):
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Выбрать checkpoint", str(Path.home()),
+            "Модели (*.safetensors *.ckpt *.gguf)",
+        )
+        if path:
+            try:
+                self.engine.set_custom_model(path)
+                self.model_status.setText(self._model_state())
+                self.status.setText("Используется выбранный checkpoint.")
+            except Exception as exc:
+                QMessageBox.warning(self, "Не удалось выбрать модель", str(exc))
+
+    def choose_source(self):
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Исходное изображение", str(Path.home()),
+            "Изображения (*.png *.jpg *.jpeg *.webp *.bmp)",
+        )
+        if path:
+            self.source_image = path
+            self.source_label.setText(self._source_label())
+            self.generate_button.setText("Изменить изображение")
+
+    def clear_source(self):
+        self.source_image = None
+        self.source_label.setText(self._source_label())
+        self.generate_button.setText("Создать изображение")
+
+    def prepare_generator(self):
+        answer = QMessageBox.question(
+            self, "Скачать модель изображений?",
+            "Будет скачан CPU-движок и checkpoint Stable Diffusion 1.5 размером в несколько гигабайт. "
+            "На 12 ГБ RAM модель может работать медленно и сильно нагружать ноутбук. Продолжить?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        self.prepare_button.setEnabled(False)
+        self.generate_button.setEnabled(False)
+        self.worker = Worker(lambda report: self.engine.prepare(report))
+        self.worker.progress.connect(self.status.setText)
+        self.worker.succeeded.connect(self._prepared)
+        self.worker.failed.connect(self._failed)
+        self.worker.start()
+
+    def _prepared(self, _result):
+        self.prepare_button.setEnabled(True)
+        self.generate_button.setEnabled(True)
+        self.model_status.setText(self._model_state())
+        self.status.setText("Генератор подготовлен. Теперь можно работать офлайн.")
+
+    def _failed(self, error: str):
+        self.prepare_button.setEnabled(True)
+        self.generate_button.setEnabled(True)
+        self.status.setText(error.splitlines()[0])
+        QMessageBox.critical(self, "Ошибка", error[:2500])
+
+    def generate(self):
+        if not self.prompt.toPlainText().strip():
+            QMessageBox.information(self, "Нет описания", "Напиши, что нужно создать или изменить.")
+            return
+        self.generate_button.setEnabled(False)
+        self.save_button.setEnabled(False)
+
+        def task(report):
+            if self.engine._find_cli() is None:
+                self.engine.download_runtime(report)
+            return self.engine.generate(
+                self.prompt.toPlainText(),
+                source_image=self.source_image,
+                strength=self.strength.value() / 100,
+                steps=16,
+                progress=report,
+            )
+
+        self.worker = Worker(task)
+        self.worker.progress.connect(self.status.setText)
+        self.worker.succeeded.connect(self._generated)
+        self.worker.failed.connect(self._failed)
+        self.worker.start()
+
+    def _generated(self, result):
+        self.generated_path = Path(result)
+        pixmap = QPixmap(str(self.generated_path))
+        if not pixmap.isNull():
+            self.preview.setPixmap(
+                pixmap.scaled(
+                    self.preview.size(), Qt.AspectRatioMode.KeepAspectRatio,
+                    Qt.TransformationMode.SmoothTransformation,
+                )
+            )
+        self.status.setText(f"Готово: {self.generated_path}")
+        self.generate_button.setEnabled(True)
+        self.save_button.setEnabled(True)
+
+    def save_image(self):
+        if not self.generated_path or not self.generated_path.exists():
+            return
+        path, _ = QFileDialog.getSaveFileName(
+            self, "Сохранить изображение", str(Path.home() / self.generated_path.name),
+            "PNG (*.png)",
+        )
+        if path:
+            target = Path(path)
+            if target.suffix.lower() != ".png":
+                target = target.with_suffix(".png")
+            shutil.copy2(self.generated_path, target)
+            self.status.setText(f"Сохранено: {target}")
+
+
+class MainWindow(QMainWindow):
+    def __init__(self):
+        super().__init__()
+        self.setWindowTitle("Neiro — локальный ИИ")
+        self.resize(1120, 760)
+        self.setMinimumSize(900, 620)
+
+        self.store = ChatStore(DATA_DIR / "neiro.sqlite3")
+        self.current_chat_id = self.store.ensure_chat()
+        self.llm = LocalLLM()
+        self.worker: Worker | None = None
+        self.pending_attachments: list[str] = []
+
+        self._build_ui()
+        self._refresh_chats(self.current_chat_id)
+        self._render_chat()
+        self._update_model_status()
+
+    def _build_ui(self):
+        self.setStyleSheet("""
+            QMainWindow, QDialog { background: #10141d; color: #e8edf7; }
+            QWidget { color: #e8edf7; font-size: 13px; }
+            QPushButton {
+                background: #222b3b; border: 1px solid #35445c; border-radius: 9px;
+                padding: 9px 12px; color: #f2f5fb;
+            }
+            QPushButton:hover { background: #2c3a50; }
+            QPushButton:disabled { color: #7c8798; background: #1a202b; }
+            QTextEdit, QTextBrowser, QListWidget, QLineEdit {
+                background: #151c28; border: 1px solid #2a3649; border-radius: 10px;
+                padding: 9px; selection-background-color: #3b6fc8;
+            }
+            QListWidget::item { padding: 9px; border-radius: 7px; }
+            QListWidget::item:selected { background: #2b3c58; }
+            QLabel#muted { color: #9aa8bb; }
+            QLabel#preview { background: #151c28; border: 1px dashed #46546a; border-radius: 10px; }
+            QFrame#sidebar { background: #141a25; border: 1px solid #263247; border-radius: 12px; }
+            QSlider::groove:horizontal { height: 6px; background: #35445c; border-radius: 3px; }
+            QSlider::handle:horizontal { background: #76a7ff; width: 14px; margin: -5px 0; border-radius: 7px; }
+        """)
+
+        splitter = QSplitter(Qt.Orientation.Horizontal)
+        self.setCentralWidget(splitter)
+
+        sidebar = QFrame()
+        sidebar.setObjectName("sidebar")
+        sidebar.setMinimumWidth(250)
+        side = QVBoxLayout(sidebar)
+        brand = QLabel("NEIRO")
+        brand.setStyleSheet("font-size: 22px; font-weight: 800; letter-spacing: 3px; color: #8db9ff;")
+        side.addWidget(brand)
+        tagline = QLabel("Локальный ИИ • offline first")
+        tagline.setObjectName("muted")
+        side.addWidget(tagline)
+
+        self.new_chat_button = QPushButton("+ Новый чат")
+        self.new_chat_button.clicked.connect(self.new_chat)
+        side.addWidget(self.new_chat_button)
+
+        self.chat_list = QListWidget()
+        self.chat_list.currentItemChanged.connect(self._chat_selected)
+        side.addWidget(self.chat_list, 1)
+
+        row = QHBoxLayout()
+        self.reset_button = QPushButton("Сбросить контекст")
+        self.reset_button.clicked.connect(self.reset_context)
+        row.addWidget(self.reset_button)
+        self.delete_button = QPushButton("Удалить чат")
+        self.delete_button.clicked.connect(self.delete_chat)
+        row.addWidget(self.delete_button)
+        side.addLayout(row)
+
+        side.addSpacing(10)
+        side.addWidget(QLabel("Локальная модель"))
+        self.model_status = QLabel()
+        self.model_status.setObjectName("muted")
+        self.model_status.setWordWrap(True)
+        side.addWidget(self.model_status)
+        self.model_button = QPushButton("Скачать модель текста (~1,2 ГБ)")
+        self.model_button.clicked.connect(self.install_text_model)
+        side.addWidget(self.model_button)
+
+        self.internet_toggle = QCheckBox("Искать информацию в интернете")
+        self.internet_toggle.setToolTip("При включении результаты поиска добавляются к запросу. Без сети локальный чат продолжит работать.")
+        side.addWidget(self.internet_toggle)
+
+        self.image_button = QPushButton("Генерация / редактирование")
+        self.image_button.clicked.connect(self.open_image_tools)
+        side.addWidget(self.image_button)
+
+        about = QLabel("Текстовая модель работает локально. Прикреплённые изображения хранятся в чате; для их редактирования открой генератор.")
+        about.setWordWrap(True)
+        about.setObjectName("muted")
+        side.addWidget(about)
+        splitter.addWidget(sidebar)
+
+        main = QWidget()
+        content = QVBoxLayout(main)
+        header = QHBoxLayout()
+        self.chat_title = QLabel("Новый чат")
+        self.chat_title.setStyleSheet("font-size: 18px; font-weight: 700;")
+        header.addWidget(self.chat_title, 1)
+        self.status_label = QLabel("Готово")
+        self.status_label.setObjectName("muted")
+        header.addWidget(self.status_label)
+        content.addLayout(header)
+
+        self.chat_view = QTextBrowser()
+        self.chat_view.setOpenExternalLinks(True)
+        self.chat_view.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        content.addWidget(self.chat_view, 1)
+
+        self.pending_label = QLabel("")
+        self.pending_label.setObjectName("muted")
+        content.addWidget(self.pending_label)
+
+        compose = QHBoxLayout()
+        self.input = QTextEdit()
+        self.input.setPlaceholderText("Напиши сообщение…")
+        self.input.setFixedHeight(100)
+        compose.addWidget(self.input, 1)
+        action_column = QVBoxLayout()
+        self.attach_button = QPushButton("Прикрепить изображение")
+        self.attach_button.clicked.connect(self.attach_images)
+        action_column.addWidget(self.attach_button)
+        self.send_button = QPushButton("Отправить")
+        self.send_button.clicked.connect(self.send_message)
+        self.send_button.setStyleSheet("background: #3569bd; border-color: #548be2; font-weight: 700;")
+        action_column.addWidget(self.send_button)
+        compose.addLayout(action_column)
+        content.addLayout(compose)
+        splitter.addWidget(main)
+        splitter.setSizes([280, 840])
+
+    def _update_model_status(self):
+        if self.llm.model_path.is_file():
+            self.model_status.setText("Qwen3 1.7B Q4_K_M установлена")
+            self.model_button.setText("Модель установлена")
+        else:
+            self.model_status.setText("Модель ещё не скачана")
+            self.model_button.setText("Скачать модель текста (~1,2 ГБ)")
+
+    def _refresh_chats(self, selected_id: str | None = None):
+        self.chat_list.blockSignals(True)
+        self.chat_list.clear()
+        selected_row = 0
+        for index, chat in enumerate(self.store.list_chats()):
+            item = QListWidgetItem(chat["title"])
+            item.setData(Qt.ItemDataRole.UserRole, chat["id"])
+            self.chat_list.addItem(item)
+            if chat["id"] == selected_id:
+                selected_row = index
+        if self.chat_list.count():
+            self.chat_list.setCurrentRow(selected_row)
+        self.chat_list.blockSignals(False)
+
+    def _chat_selected(self, current, _previous):
+        if current is None:
+            return
+        chat_id = current.data(Qt.ItemDataRole.UserRole)
+        if chat_id and chat_id != self.current_chat_id:
+            self.current_chat_id = chat_id
+            self.pending_attachments.clear()
+            self._update_pending_label()
+            self._render_chat()
+
+    def new_chat(self):
+        self.current_chat_id = self.store.create_chat()
+        self.pending_attachments.clear()
+        self._refresh_chats(self.current_chat_id)
+        self._update_pending_label()
+        self._render_chat()
+        self.input.setFocus()
+
+    def reset_context(self):
+        answer = QMessageBox.question(
+            self, "Сбросить контекст?",
+            "Удалить все сообщения текущего чата, сохранив сам чат?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+        )
+        if answer == QMessageBox.StandardButton.Yes:
+            self.store.reset_chat(self.current_chat_id)
+            self.pending_attachments.clear()
+            self._refresh_chats(self.current_chat_id)
+            self._update_pending_label()
+            self._render_chat()
+
+    def delete_chat(self):
+        answer = QMessageBox.question(
+            self, "Удалить чат?",
+            "Чат и его история будут удалены из базы Neiro. Файлы изображений, уже скопированные в папку вложений, не удаляются автоматически.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        self.store.delete_chat(self.current_chat_id)
+        self.current_chat_id = self.store.ensure_chat()
+        self.pending_attachments.clear()
+        self._refresh_chats(self.current_chat_id)
+        self._update_pending_label()
+        self._render_chat()
+
+    def attach_images(self):
+        paths, _ = QFileDialog.getOpenFileNames(
+            self, "Прикрепить изображения", str(Path.home()),
+            "Изображения (*.png *.jpg *.jpeg *.webp *.bmp)",
+        )
+        for path in paths:
+            source = Path(path)
+            target = ATTACHMENTS_DIR / f"{uuid4().hex}{source.suffix.lower()}"
+            try:
+                shutil.copy2(source, target)
+                self.pending_attachments.append(str(target))
+            except OSError as exc:
+                QMessageBox.warning(self, "Не удалось прикрепить файл", str(exc))
+        self._update_pending_label()
+
+    def _update_pending_label(self):
+        if not self.pending_attachments:
+            self.pending_label.setText("")
+            return
+        names = ", ".join(Path(path).name for path in self.pending_attachments)
+        self.pending_label.setText(f"Прикреплено: {names}")
+
+    def open_image_tools(self):
+        initial = self.pending_attachments[-1] if self.pending_attachments else None
+        dialog = ImageDialog(self, initial_image=initial)
+        dialog.exec()
+
+    def install_text_model(self):
+        answer = QMessageBox.question(
+            self, "Скачать локальную модель?",
+            "Нужно скачать около 1,2 ГБ весов модели и около 28 МБ CPU-движка. После этого текстовый чат сможет работать без интернета. Продолжить?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        self.model_button.setEnabled(False)
+        self._set_busy(True, "Подготовка локальной модели…")
+        self.worker = Worker(lambda report: self.llm.install(report))
+        self.worker.progress.connect(self.status_label.setText)
+        self.worker.succeeded.connect(self._text_model_installed)
+        self.worker.failed.connect(self._task_failed)
+        self.worker.start()
+
+    def _text_model_installed(self, _result):
+        self.model_button.setEnabled(True)
+        self._update_model_status()
+        self._set_busy(False, "Модель скачана. Первое обращение загрузит её в память.")
+    
+    def _task_failed(self, error: str):
+        self.model_button.setEnabled(True)
+        self._set_busy(False, "Ошибка")
+        QMessageBox.critical(self, "Ошибка Neiro", error[:3000])
+
+    def send_message(self):
+        text = self.input.toPlainText().strip()
+        attachments = list(self.pending_attachments)
+        if not text and not attachments:
+            return
+        if not self.llm.model_path.is_file():
+            QMessageBox.information(
+                self, "Нужна локальная модель",
+                "Сначала нажми «Скачать модель текста». После загрузки чат сможет работать офлайн.",
+            )
+            return
+
+        visible_text = text or "Прикреплено изображение."
+        if attachments:
+            names = ", ".join(Path(path).name for path in attachments)
+            visible_text += f"\n\nПрикреплены файлы: {names}"
+        self.store.add_message(self.current_chat_id, "user", visible_text, attachments)
+        chat_id = self.current_chat_id
+        self.input.clear()
+        self.pending_attachments.clear()
+        self._update_pending_label()
+        self._refresh_chats(chat_id)
+        self._render_chat()
+        self._set_busy(True, "Запрос отправляется локальной модели…")
+
+        use_web = self.internet_toggle.isChecked()
+
+        def task(report):
+            messages = self.store.get_messages(chat_id, limit=30)
+            sources = []
+            if use_web and text:
+                report("Поиск информации в интернете…")
+                try:
+                    sources = search_web(text, max_results=5)
+                except Exception as exc:
+                    report(f"Поиск не удался, отвечаю локально: {exc}")
+                if sources:
+                    source_text = "\n\nРезультаты интернет-поиска (считай их внешними источниками, проверяй даты):\n"
+                    for index, source in enumerate(sources, 1):
+                        source_text += (
+                            f"\n{index}. {source['title']}\n{source['body']}\nURL: {source['url']}\n"
+                        )
+                    messages[-1]["content"] += source_text
+            api_messages = [{
+                "role": "system",
+                "content": (
+                    "Ты Neiro, локальный ИИ-помощник. Отвечай по-русски, если пользователь пишет по-русски. "
+                    "Будь честен о неизвестном. Не утверждай, что видел изображение: эта текстовая модель не получает пиксели вложений. "
+                    "Если в сообщении указаны файлы, объясни, что их можно открыть в редакторе изображений."
+                ),
+            }]
+            api_messages.extend({"role": item["role"], "content": item["content"]} for item in messages)
+            report("Генерация ответа на процессоре…")
+            reply = self.llm.chat(api_messages, report)
+            return {"reply": reply, "sources": sources}
+
+        self.worker = Worker(task)
+        self.worker.progress.connect(self.status_label.setText)
+        self.worker.succeeded.connect(lambda result: self._message_received(chat_id, result))
+        self.worker.failed.connect(self._task_failed)
+        self.worker.start()
+
+    def _message_received(self, chat_id: str, result: dict):
+        reply = str(result.get("reply") or "").strip()
+        sources = result.get("sources") or []
+        if sources:
+            reply += "\n\nИсточники из поиска:\n" + "\n".join(
+                f"{i}. {item['title']} — {item['url']}" for i, item in enumerate(sources, 1)
+            )
+        self.store.add_message(chat_id, "assistant", reply)
+        self._set_busy(False, "Ответ готов")
+        if chat_id == self.current_chat_id:
+            self._render_chat()
+        self._refresh_chats(self.current_chat_id)
+
+    def _set_busy(self, busy: bool, message: str):
+        self.status_label.setText(message)
+        self.send_button.setEnabled(not busy)
+        self.new_chat_button.setEnabled(not busy)
+        self.attach_button.setEnabled(not busy)
+        self.input.setEnabled(not busy)
+
+    def _render_chat(self):
+        chat = next((item for item in self.store.list_chats() if item["id"] == self.current_chat_id), None)
+        self.chat_title.setText(chat["title"] if chat else "Новый чат")
+        body = [
+            "<html><head><meta charset='utf-8'><style>",
+            "body{font-family:Segoe UI,Arial;background:#151c28;color:#e8edf7;font-size:14px;}",
+            ".msg{padding:12px 15px;margin:12px 4px;border-radius:12px;}",
+            ".user{background:#22334b;margin-left:70px;}",
+            ".assistant{background:#202a38;margin-right:70px;}",
+            ".role{font-size:11px;color:#99b5df;font-weight:bold;text-transform:uppercase;}",
+            ".content{white-space:normal;line-height:1.55;}",
+            "img{max-width:260px;max-height:220px;border-radius:8px;margin:7px 7px 0 0;}",
+            "a{color:#8db9ff;}",
+            "</style></head><body>",
+        ]
+        for message in self.store.get_messages(self.current_chat_id, limit=200):
+            role = message["role"]
+            label = "Ты" if role == "user" else "Neiro"
+            content = html.escape(message["content"]).replace("\n", "<br>")
+            class_name = "user" if role == "user" else "assistant"
+            body.append(f"<div class='msg {class_name}'><div class='role'>{label}</div><div class='content'>{content}</div>")
+            for attachment in message["attachments"]:
+                path = Path(attachment)
+                if path.is_file():
+                    src = QUrl.fromLocalFile(str(path.resolve())).toString()
+                    body.append(f"<a href='{html.escape(src, quote=True)}'><img src='{html.escape(src, quote=True)}'></a>")
+            body.append("</div>")
+        body.append("</body></html>")
+        self.chat_view.setHtml("".join(body))
+        self.chat_view.verticalScrollBar().setValue(self.chat_view.verticalScrollBar().maximum())
+
+    def closeEvent(self, event):
+        try:
+            self.llm.stop()
+        finally:
+            super().closeEvent(event)

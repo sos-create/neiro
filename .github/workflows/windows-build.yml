@@ -1,0 +1,46 @@
+name: Windows build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test-and-build:
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: requirements.txt
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pytest pyinstaller
+      - name: Compile Python sources
+        run: python -m compileall -q main.py neiro tests
+      - name: Run tests
+        run: pytest -q
+      - name: Import smoke test
+        run: |
+          python -c "from neiro.engines import LocalLLM; from neiro.image_tools import ImageEngine; from neiro.ui import MainWindow; print('Neiro imports OK')"
+      - name: Build standalone EXE
+        run: |
+          pyinstaller --noconfirm --clean --onefile --windowed --name Neiro --collect-all PySide6 --collect-all ddgs --hidden-import ddgs main.py
+      - name: Upload Windows executable
+        uses: actions/upload-artifact@v4
+        with:
+          name: Neiro-Windows
+          path: dist/Neiro.exe
+          if-no-files-found: error
+          retention-days: 30
