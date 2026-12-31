@@ -13,6 +13,7 @@ from typing import Callable
 import requests
 
 from .paths import APP_DIR, BUNDLED_MODELS_DIR, BUNDLED_RUNTIME_DIR, DATA_DIR, MODELS_DIR, RUNTIME_DIR
+from .safety import low_priority_creation_flags, require_available_memory
 
 Progress = Callable[[str], None]
 
@@ -30,6 +31,14 @@ MODEL_SHA256 = "b7a7dfc98e59b4ceb2abaa822c683ec9c2471ff4c54db7536eaa5008c38432af
 
 SERVER_PORT = 11888
 SERVER_URL = f"http://127.0.0.1:{SERVER_PORT}"
+
+# Conservative profile for Intel N150-class CPUs and 8–12 GB laptops.
+LLM_MIN_FREE_RAM_GIB = 2.5
+LLM_CONTEXT_TOKENS = 2048
+LLM_CPU_THREADS = 2
+LLM_BATCH_SIZE = 128
+LLM_UBATCH_SIZE = 32
+LLM_MAX_OUTPUT_TOKENS = 256
 
 
 def _sha256(path: Path) -> str:
@@ -180,13 +189,17 @@ class LocalLLM:
             if self._health():
                 return
             self.stop()
+        # Do not let a second heavyweight model compete for RAM with Windows.
+        require_available_memory("локальный текстовый чат", LLM_MIN_FREE_RAM_GIB)
         args = [
             str(server), "--model", str(self.model_path),
             "--host", "127.0.0.1", "--port", str(SERVER_PORT), "--alias", "neiro",
-            "--ctx-size", "3072", "--threads", "4", "--threads-batch", "4",
-            "--batch-size", "256", "--ubatch-size", "128", "--n-gpu-layers", "0",
+            "--ctx-size", str(LLM_CONTEXT_TOKENS),
+            "--threads", str(LLM_CPU_THREADS), "--threads-batch", str(LLM_CPU_THREADS),
+            "--batch-size", str(LLM_BATCH_SIZE), "--ubatch-size", str(LLM_UBATCH_SIZE),
+            "--parallel", "1", "--n-gpu-layers", "0",
         ]
-        creation_flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        creation_flags = low_priority_creation_flags()
         self.process = subprocess.Popen(
             args, cwd=server.parent, stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
@@ -218,7 +231,7 @@ class LocalLLM:
             "messages": messages,
             "temperature": 0.7,
             "top_p": 0.9,
-            "max_tokens": 512,
+            "max_tokens": LLM_MAX_OUTPUT_TOKENS,
             "stream": False,
         }
         try:
