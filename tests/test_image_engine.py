@@ -115,3 +115,34 @@ def test_image_generation_stops_before_subprocess_when_ram_is_low(tmp_path, monk
     monkeypatch.setattr(module.subprocess, "run", lambda *_args, **_kwargs: pytest.fail("sd-cli must not start"))
     with pytest.raises(ResourceLimitError, match="RAM limit"):
         engine.generate("test prompt")
+
+
+
+def test_large_source_image_is_downscaled_before_sd_reads_it(tmp_path, monkeypatch):
+    from PySide6.QtGui import QImage
+    from neiro.image_tools import prepare_source_image
+    import neiro.image_tools as module
+
+    source = tmp_path / "large-source.png"
+    image = QImage(1600, 1200, QImage.Format.Format_RGB32)
+    image.fill(0xFF336699)
+    assert image.save(str(source), "PNG")
+    monkeypatch.setattr(module, "DATA_DIR", tmp_path / "neiro-data")
+
+    prepared, cleanup = prepare_source_image(source)
+    assert cleanup is True
+    assert prepared != source
+    from PySide6.QtGui import QImageReader
+    scaled_size = QImageReader(str(prepared)).size()
+    assert max(scaled_size.width(), scaled_size.height()) <= module.MAX_IMAGE_SIDE
+    assert prepared.exists()
+
+
+def test_source_image_limits_reject_oversized_file(tmp_path):
+    import pytest
+    from neiro.image_tools import prepare_source_image, MAX_SOURCE_IMAGE_BYTES
+
+    source = tmp_path / "oversized.png"
+    source.write_bytes(b"x" * (MAX_SOURCE_IMAGE_BYTES + 1))
+    with pytest.raises(ValueError, match="30 МБ"):
+        prepare_source_image(source)
