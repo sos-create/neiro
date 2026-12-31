@@ -51,6 +51,7 @@ def main() -> None:
     finally:
         # Windows may keep Qt/SQLite handles open until process shutdown.
         # The runner is disposable, so let its temp directory be reclaimed then.
+        pass
 
 
 if __name__ == "__main__":
