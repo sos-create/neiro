@@ -20,7 +20,6 @@ def test_image_profile_uses_uncensored_sd15_and_pinned_lcm():
     assert "load_loras([lora_path])" in TXT2IMG_DGL
     assert "apply_loras(base_model, loras, weights = [1.0])" in TXT2IMG_DGL
     assert "lora_path" in TXT2IMG_DGL
-    assert "model = if use_lcm {" not in TXT2IMG_DGL.split("fn main()", 1)[1].split("positive =", 1)[0].replace("model = if use_lcm {", "")
 
 
 def test_image_to_image_script_uses_same_lcm_profile():
