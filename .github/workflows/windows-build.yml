@@ -10,6 +10,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: neiro-windows-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   test-and-build:
     runs-on: windows-latest
@@ -36,7 +40,7 @@ jobs:
           python -c "from neiro.engines import LocalLLM; from neiro.image_tools import ImageEngine; from neiro.ui import MainWindow; print('Neiro imports OK')"
       - name: Build standalone EXE
         run: |
-          pyinstaller --noconfirm --clean --onefile --windowed --name Neiro --collect-all PySide6 --collect-all ddgs --hidden-import ddgs main.py
+          pyinstaller --noconfirm --clean --onefile --windowed --name Neiro --hidden-import PySide6.QtCore --hidden-import PySide6.QtGui --hidden-import PySide6.QtWidgets --hidden-import ddgs main.py
       - name: Upload Windows executable
         uses: actions/upload-artifact@v4
         with:
