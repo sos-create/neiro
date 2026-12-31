@@ -190,8 +190,9 @@ class ImageDialog(QDialog):
     def _prepared(self, _result):
         self._set_busy(False)
         self.model_status.setText(self._model_state())
-        self.prepare_button.setText("Генератор подготовлен")
-        self.status.setText("Генератор подготовлен. Теперь можно работать офлайн.")
+        self.prepare_button.setText("DreamShaper 8 готова")
+        self.prepare_button.setEnabled(False)
+        self.status.setText("Единственная графическая модель подготовлена. Теперь можно работать офлайн.")
 
     def _failed(self, error: str):
         self._set_busy(False)
@@ -208,18 +209,47 @@ class ImageDialog(QDialog):
         self._set_busy(True)
         self.save_button.setEnabled(False)
 
+        negative_prompt = self.negative_prompt.text()
+
         def task(report):
-            if self.text_engine:
+            generation_prompt = prompt
+            has_cyrillic = any("\\u0400" <= char <= "\\u04ff" for char in prompt)
+            if self.text_engine and has_cyrillic:
+                try:
+                    report("Перевожу описание на английский для более точного понимания графической моделью…")
+                    translated = self.text_engine.chat(
+                        [
+                            {
+                                "role": "system",
+                                "content": (
+                                    "Translate the user's visual image-generation prompt into clear, detailed English. "
+                                    "Preserve every subject, attribute, action, pose, clothing detail, scene and requested edit. "
+                                    "Do not add objects or change the request. Return only the translated prompt."
+                                ),
+                            },
+                            {"role": "user", "content": prompt},
+                        ],
+                        report,
+                    ).strip()
+                    if translated:
+                        generation_prompt = translated
+                        report("Описание переведено; освобождаю RAM перед генерацией…")
+                except Exception:
+                    report("Автоперевод недоступен; использую исходное описание.")
+                finally:
+                    self.text_engine.stop()
+            elif self.text_engine:
                 report("Освобождаю RAM: останавливаю текстовую модель…")
                 self.text_engine.stop()
+
             if self.engine._find_cli() is None:
                 self.engine.download_runtime(report)
             return self.engine.generate(
-                prompt,
+                generation_prompt,
                 source_image=source_image,
                 strength=strength,
                 steps=25,
-                negative_prompt=self.negative_prompt.text(),
+                negative_prompt=negative_prompt,
                 progress=report,
             )
 
