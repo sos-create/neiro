@@ -7,8 +7,6 @@ from pathlib import Path
 from uuid import uuid4
 from typing import Callable
 
-import requests
-from huggingface_hub import snapshot_download
 from PySide6.QtCore import QSize
 from PySide6.QtGui import QImageReader
 
@@ -100,104 +98,6 @@ var {
     rng_type = "cpu"
     steps = 25
     strength = 0.45
-    cfg_scale = 7.0
-    method = "euler_a"
-    scheduler = "discrete"
-}
-fn fit_canvas(input, width, height, mode) {
-    shape = tensor::shape(input)
-    crop_width = math::min(shape[1], math::floor(shape[2] * width / height))
-    crop_height = math::min(shape[2], math::floor(shape[1] * height / width))
-    start = [math::floor((shape[1] - crop_width) / 2), math::floor((shape[2] - crop_height) / 2)]
-    cropped = tensor::crop(input, axes = [1, 2], start = start, size = [crop_width, crop_height])
-    return tensor::interpolate(cropped, size = [width, height], axes = [1, 2], mode = mode)
-}
-fn slice_sigmas_by_strength(sigmas, strength) {
-    steps = tensor::numel(sigmas) - 1
-    retained = math::min(math::floor(steps * strength) + 1, steps)
-    return sigmas[steps - retained:]
-}
-fn main() {
-    input_image = image::load(input_image_path)
-    shape = tensor::shape(input_image)
-    width = shape[1]
-    height = shape[2]
-    model = load_unet(model_path, family = "sd1", wtype = "q4_K")
-    text = load_text_encoder(model_path, family = "sd1", wtype = "q8_0")
-    vae = load_vae(model_path, family = "sd1")
-    encode_rng = make_rng(rng_type, seed = seed)
-    source = fit_canvas(input_image, width, height, mode = "nearest")
-    base = vae_to_unet_latents(vae, vae_encode(vae, image::to_f32(source, channels = 3), rng = encode_rng))
-    positive = encode_prompt(text, prompt, width = width, height = height)
-    negative = encode_prompt(text, negative_prompt, width = width, height = height)
-    positive_predictor = predictor(model, positive)
-    negative_predictor = predictor(model, negative)
-    guided = cfg(positive_predictor, negative_predictor, scale = cfg_scale)
-    full_sigmas = make_sigmas(guided, latent = base, steps = steps, scheduler = scheduler)
-    sigmas = slice_sigmas_by_strength(full_sigmas, strength)
-    rng = make_rng(rng_type, seed = seed)
-    start = add_noise(guided, base, tensor::randn_like(base, rng = rng), sigma = sigmas[0])
-    latent = sample(start, sigmas, predict = guided, method = method, rng = rng)
-    image = vae_decode(vae, unet_to_vae_latents(vae, latent))
-    saved_path = image::save(output_path, image)
-    return {output_path = saved_path}
-}
-'''
-
-# Safe low-memory profile for Intel N150-class systems.
-MAX_IMAGE_SIDE = 384
-IMAGE_DIMENSION_MULTIPLE = 64
-IMAGE_CPU_THREADS = 2
-IMAGE_MIN_FREE_RAM_GIB = 4.0
-MAX_SOURCE_IMAGE_BYTES = 30 * 1024 * 1024
-MAX_SOURCE_IMAGE_PIXELS = 80_000_000
-
-TXT2IMG_DGL = r'''
-var {
-    model_path = "meinamix_meinaV11.safetensors"
-    output_path = "output/neiro_%05d.png"
-    prompt = "a beautiful anime illustration"
-    negative_prompt = "worst quality, low quality, blurry, bad anatomy, bad hands, extra fingers, missing fingers, malformed limbs, duplicate, text, watermark"
-    seed = 42
-    rng_type = "cpu"
-    width = 512
-    height = 512
-    steps = 20
-    cfg_scale = 7.0
-    method = "euler_a"
-    scheduler = "discrete"
-}
-fn main() {
-    model = load_unet(model_path, family = "sd1", wtype = "q4_K")
-    text = load_text_encoder(model_path, family = "sd1", wtype = "q8_0")
-    vae = load_vae(model_path, family = "sd1")
-    positive = encode_prompt(text, prompt, width = width, height = height)
-    negative = encode_prompt(text, negative_prompt, width = width, height = height)
-    positive_predictor = predictor(model, positive)
-    negative_predictor = predictor(model, negative)
-    guided = cfg(positive_predictor, negative_predictor, scale = cfg_scale)
-    base = tensor::zeros(latent_shape(vae, width = width, height = height))
-    sigmas = make_sigmas(guided, latent = base, steps = steps, scheduler = scheduler)
-    rng = make_rng(rng_type, seed = seed)
-    start = add_noise(guided, base, tensor::randn_like(base, rng = rng), sigma = sigmas[0])
-    latent = sample(start, sigmas, predict = guided, method = method, rng = rng)
-    image = vae_decode(vae, unet_to_vae_latents(vae, latent))
-    saved_path = image::save(output_path, image)
-    return {output_path = saved_path}
-}
-'''
-
-IMG2IMG_DGL = r'''
-var {
-    model_path = "meinamix_meinaV11.safetensors"
-    input_image_path = "input.png"
-    output_path = "output/neiro_edit_%05d.png"
-    prompt = "preserve the character identity and composition"
-    negative_prompt = "worst quality, low quality, blurry, bad anatomy, bad hands, extra fingers, missing fingers, malformed limbs, duplicate, text, watermark"
-    seed = 42
-    rng_type = "cpu"
-    steps = 20
-    strength = 0.65
     cfg_scale = 7.0
     method = "euler_a"
     scheduler = "discrete"
