@@ -10,7 +10,7 @@ import requests
 from huggingface_hub import snapshot_download
 
 from .engines import _download, _safe_extract
-from .paths import DATA_DIR, GENERATED_DIR, MODELS_DIR, RUNTIME_DIR
+from .paths import BUNDLED_MODELS_DIR, BUNDLED_RUNTIME_DIR, DATA_DIR, GENERATED_DIR, MODELS_DIR, RUNTIME_DIR
 
 Progress = Callable[[str], None]
 
@@ -42,7 +42,8 @@ LCM_LORA_URL = (
     "pytorch_lora_weights.safetensors"
 )
 LCM_LORA_SHA256 = "8f90d840e075ff588a58e22c6586e2ae9a6f7922996ee6649a7f01072333afe4"
-LCM_LORA_PATH = MODELS_DIR / "loras" / "lcm-lora-sdv1-5.safetensors"
+LCM_LORA_FILENAME = "lcm-lora-sdv1-5.safetensors"
+LCM_LORA_PATH = MODELS_DIR / "loras" / LCM_LORA_FILENAME
 
 TXT2IMG_DGL = r'''
 var {
@@ -146,8 +147,17 @@ class ImageEngine:
     """Optional CPU image generation/editing through stable-diffusion.cpp."""
 
     def __init__(self):
-        self.runtime_dir = RUNTIME_DIR / "stable-diffusion"
-        self.model_path = MODELS_DIR / SD_MODEL_DIRNAME
+        bundled_runtime = BUNDLED_RUNTIME_DIR / "stable-diffusion"
+        self.runtime_dir = (
+            bundled_runtime
+            if bundled_runtime.exists() and any(bundled_runtime.rglob("sd-cli.exe"))
+            else RUNTIME_DIR / "stable-diffusion"
+        )
+        bundled_model = BUNDLED_MODELS_DIR / SD_MODEL_DIRNAME
+        bundled_ready = all((bundled_model / rel).is_file() for rel in SD_REQUIRED_FILES)
+        self.model_path = bundled_model if bundled_ready else MODELS_DIR / SD_MODEL_DIRNAME
+        bundled_lora = BUNDLED_MODELS_DIR / "loras" / LCM_LORA_FILENAME
+        self.lcm_lora_path = bundled_lora if bundled_lora.is_file() else LCM_LORA_PATH
         self.custom_model: Path | None = None
 
     def _find_cli(self) -> Path | None:
@@ -207,11 +217,11 @@ class ImageEngine:
             progress("Uncensored SD1.5 загружена и проверена")
 
     def download_lcm_lora(self, progress: Progress | None = None) -> None:
-        if LCM_LORA_PATH.is_file():
+        if self.lcm_lora_path.is_file():
             return
         if progress:
             progress("Скачивание LCM-LoRA для ускорения генерации (~135 МБ)…")
-        _download(LCM_LORA_URL, LCM_LORA_PATH, LCM_LORA_SHA256, progress)
+        _download(LCM_LORA_URL, self.lcm_lora_path, LCM_LORA_SHA256, progress)
 
     def set_custom_model(self, path: str | Path | None) -> None:
         if path is None:
@@ -257,7 +267,7 @@ class ImageEngine:
         if cli is None:
             raise RuntimeError("Сначала скачайте CPU-движок изображений.")
         model = self.active_model()
-        use_lcm = self.custom_model is None and LCM_LORA_PATH.is_file()
+        use_lcm = self.custom_model is None and self.lcm_lora_path.is_file()
         stamp = time.strftime("%Y%m%d-%H%M%S")
         GENERATED_DIR.mkdir(parents=True, exist_ok=True)
         script = DATA_DIR / ("img2img.dgl" if source_image else "txt2img.dgl")
@@ -282,7 +292,7 @@ class ImageEngine:
             "--dgl-arg", f"seed={int(time.time()) % 2147483647}",
         ]
         if use_lcm:
-            args.extend(["--dgl-arg", f"lora_path={LCM_LORA_PATH.as_posix()}"])
+            args.extend(["--dgl-arg", f"lora_path={self.lcm_lora_path.as_posix()}"])
         if source_image:
             source = Path(source_image).expanduser().resolve()
             if not source.is_file():
