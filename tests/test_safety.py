@@ -37,3 +37,28 @@ def test_resource_guard_fails_closed_when_memory_cannot_be_checked(monkeypatch):
         assert "отменён" in str(exc)
     else:
         raise AssertionError("Unknown memory state must not start a heavy model")
+
+
+
+def test_text_model_refuses_to_start_under_ram_limit(tmp_path, monkeypatch):
+    import pytest
+    import neiro.engines as engines
+    from neiro.safety import ResourceLimitError
+
+    model = tmp_path / "small.gguf"
+    model.write_bytes(b"model")
+    server = tmp_path / "llama-server.exe"
+    server.write_bytes(b"server")
+    llm = engines.LocalLLM()
+    llm.model_path = model
+    monkeypatch.setattr(llm, "_find_server", lambda: server)
+    monkeypatch.setattr(
+        engines, "require_available_memory",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(ResourceLimitError("RAM limit")),
+    )
+    monkeypatch.setattr(
+        engines.subprocess, "Popen",
+        lambda *_args, **_kwargs: pytest.fail("llama-server must not start"),
+    )
+    with pytest.raises(ResourceLimitError, match="RAM limit"):
+        llm.start()
