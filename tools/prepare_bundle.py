@@ -76,6 +76,9 @@ def main() -> None:
     missing = [name for name in SD_REQUIRED_FILES if not (image_model / name).is_file()]
     if missing:
         raise RuntimeError("Image model is incomplete: " + ", ".join(missing))
+    # local_dir uses this only as a resumable-download cache; model payloads
+    # are already materialized in their final folders.
+    shutil.rmtree(image_model / ".cache", ignore_errors=True)
 
     lora = MODELS / "loras" / LCM_LORA_FILENAME
     if not lora.is_file():
