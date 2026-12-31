@@ -12,7 +12,7 @@ from typing import Callable
 
 import requests
 
-from .paths import DATA_DIR, MODELS_DIR, RUNTIME_DIR
+from .paths import APP_DIR, BUNDLED_MODELS_DIR, BUNDLED_RUNTIME_DIR, DATA_DIR, MODELS_DIR, RUNTIME_DIR
 
 Progress = Callable[[str], None]
 
@@ -94,7 +94,8 @@ def _safe_extract(archive_path: Path, destination: Path) -> None:
 
 class LocalLLM:
     def __init__(self):
-        self.default_model_path = MODELS_DIR / MODEL_FILENAME
+        bundled_model = BUNDLED_MODELS_DIR / MODEL_FILENAME
+        self.default_model_path = bundled_model if bundled_model.is_file() else MODELS_DIR / MODEL_FILENAME
         self.settings_path = DATA_DIR / "settings.json"
         self.model_path = self.default_model_path
         try:
@@ -104,7 +105,9 @@ class LocalLLM:
                 self.model_path = custom.resolve()
         except (OSError, ValueError, TypeError):
             pass
-        self.runtime_path = RUNTIME_DIR / "llama"
+        bundled_runtime = BUNDLED_RUNTIME_DIR / "llama"
+        bundled_server = next(bundled_runtime.rglob("llama-server.exe"), None) if bundled_runtime.exists() else None
+        self.runtime_path = bundled_runtime if bundled_server is not None else RUNTIME_DIR / "llama"
         self.process: subprocess.Popen | None = None
         self._server_exe: Path | None = None
 
