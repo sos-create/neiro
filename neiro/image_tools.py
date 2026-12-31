@@ -128,11 +128,8 @@ fn slice_sigmas_by_strength(sigmas, strength) {
 fn main() {
     input_image = image::load(input_image_path)
     shape = tensor::shape(input_image)
-    source_width = shape[1]
-    source_height = shape[2]
-    scale = math::min(384 / source_width, 384 / source_height)
-    width = math::max(64, math::floor(source_width * scale / 64 + 0.5) * 64)
-    height = math::max(64, math::floor(source_height * scale / 64 + 0.5) * 64)
+    width = shape[1]
+    height = shape[2]
     base_model = load_unet(model_path, family = "sd1", wtype = "q4_K")
     base_text = load_text_encoder(model_path, family = "sd1", wtype = "q8_0")
     vae = load_vae(model_path, family = "sd1")
@@ -177,14 +174,21 @@ def prepare_source_image(source: str | Path) -> tuple[Path, bool]:
         raise ValueError("Исходное изображение превышает ограничение 80 мегапикселей.")
 
     longest_side = max(original_size.width(), original_size.height())
-    if longest_side <= MAX_IMAGE_SIDE:
+    width_is_model_aligned = original_size.width() % IMAGE_DIMENSION_MULTIPLE == 0
+    height_is_model_aligned = original_size.height() % IMAGE_DIMENSION_MULTIPLE == 0
+    if longest_side <= MAX_IMAGE_SIDE and width_is_model_aligned and height_is_model_aligned:
         return source_path, False
 
-    scale = MAX_IMAGE_SIDE / longest_side
-    reader.setScaledSize(QSize(
-        max(1, round(original_size.width() * scale)),
-        max(1, round(original_size.height() * scale)),
-    ))
+    scale = min(MAX_IMAGE_SIDE / original_size.width(), MAX_IMAGE_SIDE / original_size.height())
+    target_width = max(
+        IMAGE_DIMENSION_MULTIPLE,
+        min(MAX_IMAGE_SIDE, round(original_size.width() * scale / IMAGE_DIMENSION_MULTIPLE) * IMAGE_DIMENSION_MULTIPLE),
+    )
+    target_height = max(
+        IMAGE_DIMENSION_MULTIPLE,
+        min(MAX_IMAGE_SIDE, round(original_size.height() * scale / IMAGE_DIMENSION_MULTIPLE) * IMAGE_DIMENSION_MULTIPLE),
+    )
+    reader.setScaledSize(QSize(target_width, target_height))
     image = reader.read()
     if image.isNull():
         raise ValueError(f"Не удалось прочитать исходное изображение: {reader.errorString()}")
