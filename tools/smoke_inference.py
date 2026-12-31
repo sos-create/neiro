@@ -3,6 +3,10 @@ from __future__ import annotations
 import tempfile
 from pathlib import Path
 import struct
+import sys
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
 
 from neiro.engines import LocalLLM, MODEL_FILENAME
 from neiro.image_tools import (
@@ -13,7 +17,6 @@ from neiro.image_tools import (
 from neiro.safety import memory_snapshot
 
 
-ROOT = Path(__file__).resolve().parents[1]
 BUNDLE = ROOT / "bundle"
 MODELS = BUNDLE / "models"
 RUNTIME = BUNDLE / "runtime"
