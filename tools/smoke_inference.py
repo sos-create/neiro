@@ -1,0 +1,88 @@
+from __future__ import annotations
+
+import tempfile
+from pathlib import Path
+import struct
+
+from neiro.engines import LocalLLM, MODEL_FILENAME
+from neiro.image_tools import (
+    ImageEngine,
+    LCM_LORA_FILENAME,
+    SD_MODEL_DIRNAME,
+)
+from neiro.safety import memory_snapshot
+
+
+ROOT = Path(__file__).resolve().parents[1]
+BUNDLE = ROOT / "bundle"
+MODELS = BUNDLE / "models"
+RUNTIME = BUNDLE / "runtime"
+
+
+def main() -> None:
+    snapshot = memory_snapshot()
+    if snapshot is None:
+        raise RuntimeError("Cannot read runner RAM before inference test")
+    print(f"RAM available before integration test: {snapshot.available_gib:.1f} GiB")
+
+    with tempfile.TemporaryDirectory(prefix="neiro-inference-smoke-") as temp:
+        work = Path(temp)
+        import neiro.engines as engines_module
+        import neiro.image_tools as image_module
+
+        engines_module.DATA_DIR = work / "data"
+        engines_module.DATA_DIR.mkdir(parents=True, exist_ok=True)
+        image_module.DATA_DIR = engines_module.DATA_DIR
+        image_module.GENERATED_DIR = work / "generated"
+        image_module.GENERATED_DIR.mkdir(parents=True, exist_ok=True)
+
+        # First test the text model and shut it down before image inference.
+        text_model = MODELS / MODEL_FILENAME
+        text_server = RUNTIME / "llama"
+        if not text_model.is_file() or not any(text_server.rglob("llama-server.exe")):
+            raise RuntimeError("Bundled Qwen3 model or llama-server.exe is missing")
+
+        llm = LocalLLM()
+        llm.default_model_path = text_model
+        llm.model_path = text_model
+        llm.runtime_path = text_server
+        llm._server_exe = None
+        try:
+            reply = llm.chat(
+                [
+                    {"role": "system", "content": "Answer briefly."},
+                    {"role": "user", "content": "Reply with the word READY."},
+                ],
+                lambda message: print(f"[text] {message}"),
+            )
+            if not reply.strip():
+                raise RuntimeError("Qwen3 returned an empty response")
+            print(f"[text] inference OK: {reply[:120]}")
+        finally:
+            llm.stop()
+        if llm.process is not None:
+            raise RuntimeError("llama-server did not stop after the text smoke test")
+
+        # Then test the SD1.5 DGL path in isolation, using the same low-RAM profile.
+        image_engine = ImageEngine()
+        image_engine.model_path = MODELS / SD_MODEL_DIRNAME
+        image_engine.runtime_dir = RUNTIME / "stable-diffusion"
+        image_engine.lcm_lora_path = MODELS / "loras" / LCM_LORA_FILENAME
+        image = image_engine.generate(
+            "a single red apple on a plain light background, simple studio photo",
+            steps=4,
+            progress=lambda message: print(f"[image] {message}"),
+        )
+        payload = image.read_bytes()
+        if len(payload) < 24 or payload[:8] != b"\x89PNG\r\n\x1a\n":
+            raise RuntimeError("SD1.5 did not produce a valid PNG")
+        width, height = struct.unpack(">II", payload[16:24])
+        if max(width, height) > 384:
+            raise RuntimeError(f"Image exceeds the 384px resource cap: {width}x{height}")
+        print(f"[image] inference OK: {width}x{height}, {len(payload)} bytes")
+
+    print("Neiro text and image integration smoke tests passed.")
+
+
+if __name__ == "__main__":
+    main()
