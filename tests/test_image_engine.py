@@ -1,5 +1,8 @@
 from neiro.image_tools import (
     IMG2IMG_DGL,
+    IMAGE_CPU_THREADS,
+    IMAGE_MIN_FREE_RAM_GIB,
+    MAX_IMAGE_SIDE,
     LCM_LORA_SHA256,
     SD_MODEL_REPO,
     TXT2IMG_DGL,
@@ -78,3 +81,37 @@ def test_local_llm_uses_bundled_model_and_runtime(tmp_path, monkeypatch):
     assert llm.runtime_path == bundled_runtime
     assert llm._find_server() == server
     assert llm.ready
+
+
+
+def test_image_generation_uses_low_ram_dimensions_and_thread_limits():
+    assert MAX_IMAGE_SIDE == 384
+    assert IMAGE_CPU_THREADS == 2
+    assert IMAGE_MIN_FREE_RAM_GIB == 4.0
+    assert "width = 384" in TXT2IMG_DGL
+    assert "height = 384" in TXT2IMG_DGL
+    assert "scale = math::min(384 / source_width, 384 / source_height)" in IMG2IMG_DGL
+    assert "math::floor(source_width * scale / 64 + 0.5) * 64" in IMG2IMG_DGL
+
+
+def test_image_generation_stops_before_subprocess_when_ram_is_low(tmp_path, monkeypatch):
+    import pytest
+    import neiro.image_tools as module
+    from neiro.safety import ResourceLimitError
+
+    engine = module.ImageEngine()
+    engine.runtime_dir = tmp_path / "runtime"
+    engine.model_path = tmp_path / "model"
+    engine.custom_model = engine.model_path
+    engine.model_path.write_bytes(b"checkpoint")
+    cli = engine.runtime_dir / "sd-cli.exe"
+    cli.parent.mkdir(parents=True)
+    cli.write_bytes(b"cli")
+    monkeypatch.setattr(engine, "_find_cli", lambda: cli)
+    monkeypatch.setattr(
+        module, "require_available_memory",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(ResourceLimitError("RAM limit")),
+    )
+    monkeypatch.setattr(module.subprocess, "run", lambda *_args, **_kwargs: pytest.fail("sd-cli must not start"))
+    with pytest.raises(ResourceLimitError, match="RAM limit"):
+        engine.generate("test prompt")
