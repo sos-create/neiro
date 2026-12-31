@@ -3,6 +3,7 @@ from __future__ import annotations
 import tempfile
 from pathlib import Path
 import struct
+import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -15,8 +16,10 @@ if hasattr(sys.stderr, "reconfigure"):
 from neiro.engines import LocalLLM, MODEL_FILENAME
 from neiro.image_tools import (
     ImageEngine,
+    IMG2IMG_DGL,
     LCM_LORA_FILENAME,
     SD_MODEL_DIRNAME,
+    TXT2IMG_DGL,
 )
 from neiro.safety import memory_snapshot
 
@@ -75,6 +78,31 @@ def main() -> None:
         image_engine.model_path = MODELS / SD_MODEL_DIRNAME
         image_engine.runtime_dir = RUNTIME / "stable-diffusion"
         image_engine.lcm_lora_path = MODELS / "loras" / LCM_LORA_FILENAME
+
+        # Validate both DGL programs before loading image weights. This catches
+        # parser/scope/API mistakes separately from actual CPU inference.
+        cli = image_engine._find_cli()
+        if cli is None:
+            raise RuntimeError("Bundled sd-cli.exe is missing")
+        for script_name, script_source in (
+            ("neiro-check-txt2img.dgl", TXT2IMG_DGL),
+            ("neiro-check-img2img.dgl", IMG2IMG_DGL),
+        ):
+            script_path = engines_module.DATA_DIR / script_name
+            script_path.write_text(script_source, encoding="utf-8")
+            checked = subprocess.run(
+                [str(cli), "-M", "dgl", "--script", str(script_path), "--check"],
+                cwd=engines_module.DATA_DIR,
+                text=True, capture_output=True, encoding="utf-8", errors="replace",
+                timeout=60, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+            if checked.returncode != 0:
+                raise RuntimeError(
+                    f"DGL validation failed for {script_name}:\\n"
+                    f"{(checked.stderr or checked.stdout)[-4000:]}"
+                )
+            print(f"[dgl] {script_name}: syntax and type check OK")
+
         image = image_engine.generate(
             "a single red apple on a plain light background, simple studio photo",
             steps=4,
