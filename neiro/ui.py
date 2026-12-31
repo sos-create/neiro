@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import html
+import os
 import shutil
 import sys
 import traceback
@@ -312,6 +313,20 @@ class MainWindow(QMainWindow):
             family.casefold(): family
             for family in QFontDatabase.families(QFontDatabase.WritingSystem.Cyrillic)
         }
+        # The Windows offscreen Qt plugin may not enumerate installed system
+        # fonts. Register the OS-provided fonts directly; no font is downloaded
+        # or copied into the installer.
+        if not cyrillic_families and os.name == "nt":
+            windows_fonts = Path(os.environ.get("WINDIR", r"C:\\Windows")) / "Fonts"
+            for filename in ("segoeui.ttf", "arial.ttf", "tahoma.ttf", "micross.ttf"):
+                font_path = windows_fonts / filename
+                if font_path.is_file():
+                    font_id = QFontDatabase.addApplicationFont(str(font_path))
+                    if font_id >= 0:
+                        for family in QFontDatabase.applicationFontFamilies(font_id):
+                            cyrillic_families[family.casefold()] = family
+                        if cyrillic_families:
+                            break
         self.ui_font_family = next(
             (
                 cyrillic_families[name.casefold()]
