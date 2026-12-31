@@ -1,64 +1,57 @@
 from neiro.image_tools import (
+    DEFAULT_NEGATIVE_PROMPT,
     IMG2IMG_DGL,
     IMAGE_CPU_THREADS,
     IMAGE_MIN_FREE_RAM_GIB,
+    IMAGE_STEPS,
     MAX_IMAGE_SIDE,
-    LCM_LORA_SHA256,
+    SD_MODEL_FILENAME,
+    SD_MODEL_NAME,
     SD_MODEL_REPO,
+    SD_MODEL_SHA256,
     TXT2IMG_DGL,
 )
 
 
-def test_image_profile_uses_uncensored_sd15_and_pinned_lcm():
-    assert SD_MODEL_REPO == "Umranz/SD1.5-Uncensored-Photoreal"
-    assert len(LCM_LORA_SHA256) == 64
+def test_single_image_model_is_universal_dreamshaper():
+    assert SD_MODEL_NAME == "DreamShaper 8"
+    assert SD_MODEL_REPO == "Lykon/DreamShaper"
+    assert SD_MODEL_FILENAME == "DreamShaper_8_pruned.safetensors"
+    assert SD_MODEL_SHA256 == "879db523c30d3b9017143d56705015e15a2cb5628762c11d086fed9538abd7fd"
+    assert len(SD_MODEL_SHA256) == 64
+
+
+def test_generation_scripts_use_full_quality_cfg_and_negative_prompt():
+    assert "cfg(positive_predictor, negative_predictor, scale = cfg_scale)" in TXT2IMG_DGL
+    assert "negative_prompt" in TXT2IMG_DGL
+    assert "negative_prompt" in IMG2IMG_DGL
     assert 'wtype = "q4_K"' in TXT2IMG_DGL
     assert 'wtype = "q8_0"' in TXT2IMG_DGL
-    assert 'method = "lcm"' in TXT2IMG_DGL
-    assert 'scheduler = "lcm"' in TXT2IMG_DGL
-    assert "model = if use_lcm {" in TXT2IMG_DGL
-    assert "load_loras([lora_path])" in TXT2IMG_DGL
-    assert "apply_loras(base_model, loras, weights = [1.0])" in TXT2IMG_DGL
-    assert "lora_path" in TXT2IMG_DGL
+    assert "load_loras" not in TXT2IMG_DGL
+    assert "apply_loras" not in TXT2IMG_DGL
+    assert "cfg(positive_predictor, negative_predictor, scale = cfg_scale)" in IMG2IMG_DGL
 
 
-def test_image_to_image_script_uses_same_lcm_profile():
-    assert "input_image_path" in IMG2IMG_DGL
-    assert "slice_sigmas_by_strength" in IMG2IMG_DGL
-    assert 'method = "lcm"' in IMG2IMG_DGL
-    assert "model = if use_lcm {" in IMG2IMG_DGL
-    assert "load_loras([lora_path])" in IMG2IMG_DGL
-    assert "apply_loras(base_model, loras, weights = [1.0])" in IMG2IMG_DGL
-    assert "lora_path" in IMG2IMG_DGL
-
-
-def test_image_engine_uses_bundled_assets_when_present(tmp_path, monkeypatch):
+def test_image_engine_uses_bundled_single_checkpoint_when_present(tmp_path, monkeypatch):
     import neiro.image_tools as module
 
     bundled_models = tmp_path / "models"
     bundled_runtime = tmp_path / "runtime"
-    model_dir = bundled_models / module.SD_MODEL_DIRNAME
-    for relative in module.SD_REQUIRED_FILES:
-        target = model_dir / relative
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(b"test")
-    lora = bundled_models / "loras" / module.LCM_LORA_FILENAME
-    lora.parent.mkdir(parents=True, exist_ok=True)
-    lora.write_bytes(b"test")
+    model = bundled_models / "checkpoints" / module.SD_MODEL_FILENAME
+    model.parent.mkdir(parents=True)
+    model.write_bytes(b"test checkpoint")
     cli = bundled_runtime / "stable-diffusion" / "bin" / "sd-cli.exe"
-    cli.parent.mkdir(parents=True, exist_ok=True)
-    cli.write_bytes(b"test")
+    cli.parent.mkdir(parents=True)
+    cli.write_bytes(b"test cli")
 
     monkeypatch.setattr(module, "BUNDLED_MODELS_DIR", bundled_models)
     monkeypatch.setattr(module, "BUNDLED_RUNTIME_DIR", bundled_runtime)
     monkeypatch.setattr(module, "MODELS_DIR", tmp_path / "user-models")
     monkeypatch.setattr(module, "RUNTIME_DIR", tmp_path / "user-runtime")
-    monkeypatch.setattr(module, "LCM_LORA_PATH", tmp_path / "user-models" / "loras" / module.LCM_LORA_FILENAME)
 
     engine = module.ImageEngine()
-    assert engine.model_path == model_dir
+    assert engine.model_path == model
     assert engine.runtime_dir == bundled_runtime / "stable-diffusion"
-    assert engine.lcm_lora_path == lora
     assert engine._model_is_ready()
     assert engine._find_cli() == cli
 
@@ -69,10 +62,10 @@ def test_local_llm_uses_bundled_model_and_runtime(tmp_path, monkeypatch):
     bundled_models = tmp_path / "models"
     bundled_runtime = tmp_path / "runtime" / "llama"
     bundled_model = bundled_models / module.MODEL_FILENAME
-    bundled_model.parent.mkdir(parents=True, exist_ok=True)
+    bundled_model.parent.mkdir(parents=True)
     bundled_model.write_bytes(b"model")
     server = bundled_runtime / "bin" / "llama-server.exe"
-    server.parent.mkdir(parents=True, exist_ok=True)
+    server.parent.mkdir(parents=True)
     server.write_bytes(b"runtime")
 
     monkeypatch.setattr(module, "BUNDLED_MODELS_DIR", bundled_models)
@@ -89,16 +82,15 @@ def test_local_llm_uses_bundled_model_and_runtime(tmp_path, monkeypatch):
     assert llm.ready
 
 
-
-def test_image_generation_uses_low_ram_dimensions_and_thread_limits():
-    assert MAX_IMAGE_SIDE == 384
+def test_image_generation_uses_quality_first_cpu_profile():
+    assert MAX_IMAGE_SIDE == 512
     assert IMAGE_CPU_THREADS == 2
     assert IMAGE_MIN_FREE_RAM_GIB == 4.0
-    assert "width = 384" in TXT2IMG_DGL
-    assert "height = 384" in TXT2IMG_DGL
-    assert "width = shape[1]" in IMG2IMG_DGL
-    assert "height = shape[2]" in IMG2IMG_DGL
-    assert "math::min(384 / source_width" not in IMG2IMG_DGL
+    assert IMAGE_STEPS == 25
+    assert "width = 512" in TXT2IMG_DGL
+    assert "height = 512" in TXT2IMG_DGL
+    assert "steps = 25" in TXT2IMG_DGL
+    assert "negative_prompt" in DEFAULT_NEGATIVE_PROMPT
 
 
 def test_image_generation_stops_before_subprocess_when_ram_is_low(tmp_path, monkeypatch):
@@ -108,15 +100,15 @@ def test_image_generation_stops_before_subprocess_when_ram_is_low(tmp_path, monk
 
     engine = module.ImageEngine()
     engine.runtime_dir = tmp_path / "runtime"
-    engine.model_path = tmp_path / "model"
-    engine.custom_model = engine.model_path
+    engine.model_path = tmp_path / "model.safetensors"
     engine.model_path.write_bytes(b"checkpoint")
     cli = engine.runtime_dir / "sd-cli.exe"
     cli.parent.mkdir(parents=True)
     cli.write_bytes(b"cli")
     monkeypatch.setattr(engine, "_find_cli", lambda: cli)
     monkeypatch.setattr(
-        module, "require_available_memory",
+        module,
+        "require_available_memory",
         lambda *_args, **_kwargs: (_ for _ in ()).throw(ResourceLimitError("RAM limit")),
     )
     monkeypatch.setattr(module.subprocess, "run", lambda *_args, **_kwargs: pytest.fail("sd-cli must not start"))
@@ -124,10 +116,8 @@ def test_image_generation_stops_before_subprocess_when_ram_is_low(tmp_path, monk
         engine.generate("test prompt")
 
 
-
 def test_large_source_image_is_downscaled_before_sd_reads_it(tmp_path, monkeypatch):
-    from PySide6.QtGui import QImage
-    from neiro.image_tools import prepare_source_image
+    from PySide6.QtGui import QImage, QImageReader
     import neiro.image_tools as module
 
     source = tmp_path / "large-source.png"
@@ -136,10 +126,9 @@ def test_large_source_image_is_downscaled_before_sd_reads_it(tmp_path, monkeypat
     assert image.save(str(source), "PNG")
     monkeypatch.setattr(module, "DATA_DIR", tmp_path / "neiro-data")
 
-    prepared, cleanup = prepare_source_image(source)
+    prepared, cleanup = module.prepare_source_image(source)
     assert cleanup is True
     assert prepared != source
-    from PySide6.QtGui import QImageReader
     scaled_size = QImageReader(str(prepared)).size()
     assert max(scaled_size.width(), scaled_size.height()) <= module.MAX_IMAGE_SIDE
     assert scaled_size.width() % module.IMAGE_DIMENSION_MULTIPLE == 0
