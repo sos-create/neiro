@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
 )
 
 from .engines import LocalLLM
+from .attachments import download_image_from_url
 from .image_tools import ImageEngine
 from .paths import ATTACHMENTS_DIR, DATA_DIR, GENERATED_DIR
 from .storage import ChatStore
@@ -325,6 +326,9 @@ class MainWindow(QMainWindow):
         self.model_button = QPushButton("Скачать модель текста (~1,2 ГБ)")
         self.model_button.clicked.connect(self.install_text_model)
         side.addWidget(self.model_button)
+        self.custom_model_button = QPushButton("Выбрать другую GGUF-модель")
+        self.custom_model_button.clicked.connect(self.choose_text_model)
+        side.addWidget(self.custom_model_button)
 
         self.internet_toggle = QCheckBox("Искать информацию в интернете")
         self.internet_toggle.setToolTip("При включении результаты поиска добавляются к запросу. Без сети локальный чат продолжит работать.")
@@ -369,6 +373,9 @@ class MainWindow(QMainWindow):
         self.attach_button = QPushButton("Прикрепить изображение")
         self.attach_button.clicked.connect(self.attach_images)
         action_column.addWidget(self.attach_button)
+        self.download_image_button = QPushButton("Скачать картинку по ссылке")
+        self.download_image_button.clicked.connect(self.download_image)
+        action_column.addWidget(self.download_image_button)
         self.send_button = QPushButton("Отправить")
         self.send_button.clicked.connect(self.send_message)
         self.send_button.setStyleSheet("background: #3569bd; border-color: #548be2; font-weight: 700;")
@@ -380,11 +387,52 @@ class MainWindow(QMainWindow):
 
     def _update_model_status(self):
         if self.llm.model_path.is_file():
-            self.model_status.setText("Qwen3 1.7B Q4_K_M установлена")
+            self.model_status.setText(f"{self.llm.model_path.name} установлена")
             self.model_button.setText("Модель установлена")
         else:
             self.model_status.setText("Модель ещё не скачана")
             self.model_button.setText("Скачать модель текста (~1,2 ГБ)")
+
+    def choose_text_model(self):
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Выбрать локальную GGUF-модель", str(Path.home()),
+            "Модели GGUF (*.gguf)",
+        )
+        if not path:
+            return
+        try:
+            self.llm.set_custom_model(path)
+            self._update_model_status()
+            size_gb = Path(path).stat().st_size / (1024 ** 3)
+            QMessageBox.information(
+                self, "Модель выбрана",
+                f"Выбрана {Path(path).name} ({size_gb:.2f} ГБ). "
+                "На N150 более крупная модель может отвечать медленнее; держи запас RAM для Windows.",
+            )
+        except Exception as exc:
+            QMessageBox.warning(self, "Не удалось выбрать модель", str(exc))
+
+    def download_image(self):
+        url, accepted = QInputDialog.getText(
+            self, "Скачать изображение",
+            "Вставь прямую ссылку на PNG, JPG, WebP, GIF или BMP:",
+        )
+        if not accepted or not url.strip():
+            return
+        self.download_image_button.setEnabled(False)
+        self._set_busy(True, "Скачивание изображения…")
+        self.worker = Worker(lambda report: download_image_from_url(url.strip()))
+        self.worker.progress.connect(self.status_label.setText)
+        self.worker.succeeded.connect(self._image_downloaded)
+        self.worker.failed.connect(self._task_failed)
+        self.worker.start()
+
+    def _image_downloaded(self, result):
+        path = str(result)
+        self.pending_attachments.append(path)
+        self.download_image_button.setEnabled(True)
+        self._set_busy(False, f"Картинка скачана: {Path(path).name}")
+        self._update_pending_label()
 
     def _refresh_chats(self, selected_id: str | None = None):
         self.chat_list.blockSignals(True)
@@ -579,6 +627,8 @@ class MainWindow(QMainWindow):
         self.send_button.setEnabled(not busy)
         self.new_chat_button.setEnabled(not busy)
         self.attach_button.setEnabled(not busy)
+        if hasattr(self, "download_image_button"):
+            self.download_image_button.setEnabled(not busy)
         self.input.setEnabled(not busy)
 
     def _render_chat(self):

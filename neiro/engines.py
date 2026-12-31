@@ -12,7 +12,7 @@ from typing import Callable
 
 import requests
 
-from .paths import MODELS_DIR, RUNTIME_DIR
+from .paths import DATA_DIR, MODELS_DIR, RUNTIME_DIR
 
 Progress = Callable[[str], None]
 
@@ -94,10 +94,33 @@ def _safe_extract(archive_path: Path, destination: Path) -> None:
 
 class LocalLLM:
     def __init__(self):
-        self.model_path = MODELS_DIR / MODEL_FILENAME
+        self.default_model_path = MODELS_DIR / MODEL_FILENAME
+        self.settings_path = DATA_DIR / "settings.json"
+        self.model_path = self.default_model_path
+        try:
+            settings = json.loads(self.settings_path.read_text(encoding="utf-8"))
+            custom = Path(settings.get("text_model_path", "")).expanduser()
+            if custom.is_file() and custom.suffix.lower() == ".gguf":
+                self.model_path = custom.resolve()
+        except (OSError, ValueError, TypeError):
+            pass
         self.runtime_path = RUNTIME_DIR / "llama"
         self.process: subprocess.Popen | None = None
         self._server_exe: Path | None = None
+
+    def set_custom_model(self, path: str | Path | None) -> None:
+        if path is None:
+            self.model_path = self.default_model_path
+            self.settings_path.unlink(missing_ok=True)
+            return
+        candidate = Path(path).expanduser().resolve()
+        if not candidate.is_file() or candidate.suffix.lower() != ".gguf":
+            raise ValueError("Выбери существующий файл модели с расширением .gguf")
+        self.model_path = candidate
+        self.settings_path.write_text(
+            json.dumps({"text_model_path": str(candidate)}, ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
 
     @property
     def ready(self) -> bool:
@@ -115,10 +138,12 @@ class LocalLLM:
         return None
 
     def download_model(self, progress: Progress | None = None) -> None:
-        if not self.model_path.exists():
+        if not self.default_model_path.exists():
             if progress:
                 progress("Скачивание текстовой модели Qwen3 1.7B Q4_K_M…")
-            _download(MODEL_URL, self.model_path, MODEL_SHA256, progress)
+            _download(MODEL_URL, self.default_model_path, MODEL_SHA256, progress)
+        if self.model_path == self.default_model_path:
+            self.model_path = self.default_model_path
 
     def download_runtime(self, progress: Progress | None = None) -> None:
         if self._find_server():
