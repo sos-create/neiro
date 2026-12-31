@@ -244,6 +244,16 @@ class ImageDialog(QDialog):
             shutil.copy2(self.generated_path, target)
             self.status.setText(f"Сохранено: {target}")
 
+    def closeEvent(self, event):
+        if self.worker and self.worker.isRunning():
+            QMessageBox.information(
+                self, "Операция выполняется",
+                "Дождись окончания загрузки или генерации перед закрытием этого окна.",
+            )
+            event.ignore()
+            return
+        event.accept()
+
 
 class MainWindow(QMainWindow):
     def __init__(self):
@@ -670,6 +680,13 @@ class MainWindow(QMainWindow):
         self.chat_view.verticalScrollBar().setValue(self.chat_view.verticalScrollBar().maximum())
 
     def closeEvent(self, event):
+        if self.worker and self.worker.isRunning():
+            QMessageBox.information(
+                self, "Запрос выполняется",
+                "Дождись окончания ответа модели или загрузки перед закрытием Neiro.",
+            )
+            event.ignore()
+            return
         try:
             self.llm.stop()
         finally:
