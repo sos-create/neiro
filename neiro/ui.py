@@ -213,7 +213,7 @@ class ImageDialog(QDialog):
 
         def task(report):
             generation_prompt = prompt
-            has_cyrillic = any("\\u0400" <= char <= "\\u04ff" for char in prompt)
+            has_cyrillic = any("\u0400" <= char <= "\u04ff" for char in prompt)
             if self.text_engine and has_cyrillic:
                 try:
                     report("Перевожу описание на английский для более точного понимания графической моделью…")
