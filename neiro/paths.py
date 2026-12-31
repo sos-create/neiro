@@ -16,10 +16,15 @@ def data_dir() -> Path:
     return path
 
 
-def resource_path(relative: str) -> Path:
-    base = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent))
-    return base / relative
+def app_dir() -> Path:
+    if getattr(sys, "frozen", False):
+        return Path(sys.executable).resolve().parent
+    return Path(__file__).resolve().parent.parent
 
+
+APP_DIR = app_dir()
+BUNDLED_MODELS_DIR = APP_DIR / "models"
+BUNDLED_RUNTIME_DIR = APP_DIR / "runtime"
 
 DATA_DIR = data_dir()
 MODELS_DIR = DATA_DIR / "models"
