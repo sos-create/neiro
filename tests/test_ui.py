@@ -1,4 +1,5 @@
 import pytest
+from PySide6.QtGui import QFontDatabase, QFontMetrics
 from PySide6.QtWidgets import QApplication
 
 import neiro.ui as ui
@@ -27,6 +28,10 @@ def test_main_window_renders_complete_chat_layout(qapp, tmp_path, monkeypatch):
 
     assert window.minimumWidth() <= window.width()
     assert window.minimumHeight() <= window.height()
+    cyrillic = set(QFontDatabase.families(QFontDatabase.WritingSystem.Cyrillic))
+    assert window.ui_font_family in cyrillic
+    metrics = QFontMetrics(qapp.font())
+    assert metrics.inFont("Я") and metrics.inFont("ё")
     assert "#10141d" in window.styleSheet()
     assert "modeBadge" in window.styleSheet()
     window.close()
