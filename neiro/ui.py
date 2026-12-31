@@ -60,9 +60,9 @@ class ImageDialog(QDialog):
 
         root = QVBoxLayout(self)
         intro = QLabel(
-            "Локальная генерация через SD1.5 Uncensored Photoreal. В Neiro нет отдельного фильтра готовых изображений. "
-            "Экономный режим: максимум 384×384, 2 CPU-потока и проверка свободной RAM перед запуском. "
-            "Генератор запускается по очереди с текстовым чатом, чтобы не перегружать ноутбук."
+            "Одна локальная модель DreamShaper 8 для фотореализма, рисунков и аниме; поддерживает и изображения 18+ "
+            "с вымышленными взрослыми персонажами. В приложении нет отдельного фильтра готовых картинок. "
+            "Качество важнее скорости: до 512×512 и 25 шагов на CPU; перед запуском проверяется RAM."
         )
         intro.setWordWrap(True)
         intro.setObjectName("muted")
@@ -73,21 +73,25 @@ class ImageDialog(QDialog):
         root.addWidget(self.model_status)
 
         model_row = QHBoxLayout()
-        self.prepare_button = QPushButton("Скачать Uncensored SD1.5 + LCM-LoRA (~2,3 ГБ)")
+        self.prepare_button = QPushButton("Скачать DreamShaper 8 (~2,13 ГБ)")
         self.prepare_button.clicked.connect(self.prepare_generator)
         model_row.addWidget(self.prepare_button)
-        if self.engine._model_is_ready() and self.engine._find_cli() and self.engine.lcm_lora_path.is_file():
-            self.prepare_button.setText("Модель уже встроена — готово")
+        if self.engine._model_is_ready() and self.engine._find_cli():
+            self.prepare_button.setText("DreamShaper 8 уже установлена")
             self.prepare_button.setEnabled(False)
-        self.custom_button = QPushButton("Выбрать свой checkpoint")
-        self.custom_button.clicked.connect(self.choose_model)
-        model_row.addWidget(self.custom_button)
         root.addLayout(model_row)
 
         self.prompt = QTextEdit()
         self.prompt.setPlaceholderText("Опиши, что нужно создать или как изменить исходное изображение…")
         self.prompt.setFixedHeight(90)
         root.addWidget(self.prompt)
+        self.negative_prompt = QLineEdit()
+        self.negative_prompt.setText(
+            "worst quality, low quality, blurry, bad anatomy, bad hands, extra fingers, "
+            "missing fingers, malformed limbs, duplicate, text, watermark, signature"
+        )
+        self.negative_prompt.setPlaceholderText("Что исключить из изображения (negative prompt)…")
+        root.addWidget(self.negative_prompt)
 
         source_row = QHBoxLayout()
         self.source_label = QLabel(self._source_label())
@@ -110,7 +114,7 @@ class ImageDialog(QDialog):
         self.strength_label = QLabel("0.45")
         self.strength.valueChanged.connect(lambda value: self.strength_label.setText(f"{value / 100:.2f}"))
         options.addWidget(self.strength_label)
-        options.addWidget(QLabel("Шаги: 4 (LCM-LoRA)"))
+        options.addWidget(QLabel("Качество: 25 шагов"))
         root.addLayout(options)
 
         self.preview = QLabel("Здесь появится результат")
@@ -119,9 +123,9 @@ class ImageDialog(QDialog):
         self.preview.setObjectName("preview")
         root.addWidget(self.preview, 1)
 
-        self.status = QLabel("Модель изображений, LCM-LoRA и CPU-движок уже установлены вместе с Neiro."
-                             if self.engine._model_is_ready() and self.engine._find_cli() and self.engine.lcm_lora_path.is_file()
-                             else "Генератор не загружает модель без твоего действия.")
+        self.status = QLabel("DreamShaper 8 и CPU-движок уже установлены."
+                             if self.engine._model_is_ready() and self.engine._find_cli()
+                             else "DreamShaper 8 загрузится после нажатия кнопки подготовки.")
         self.status.setWordWrap(True)
         self.status.setObjectName("muted")
         root.addWidget(self.status)
@@ -140,28 +144,12 @@ class ImageDialog(QDialog):
         root.addLayout(buttons)
 
     def _model_state(self) -> str:
-        if self.engine.custom_model:
-            return f"Checkpoint: {self.engine.custom_model}"
         if self.engine._model_is_ready():
-            return "SD1.5 Uncensored Photoreal встроена в приложение и готова."
-        return "Модель ещё не скачана. Основная модель — SD1.5 Uncensored Photoreal."
+            return "DreamShaper 8 установлена — одна модель для реализма, иллюстраций и аниме."
+        return "DreamShaper 8 ещё не загружена (примерно 2,13 ГБ)."
 
     def _source_label(self) -> str:
         return f"Исходник: {Path(self.source_image).name}" if self.source_image else "Исходное изображение не выбрано"
-
-    def choose_model(self):
-        path, _ = QFileDialog.getOpenFileName(
-            self, "Выбрать checkpoint", str(Path.home()),
-            "SD checkpoint (*.safetensors *.ckpt)",
-        )
-        if path:
-            try:
-                self.engine.set_custom_model(path)
-                self.model_status.setText(self._model_state())
-                self.prepare_button.setText("Скачать CPU-движок для выбранной модели")
-                self.status.setText("Используется выбранный checkpoint.")
-            except Exception as exc:
-                QMessageBox.warning(self, "Не удалось выбрать модель", str(exc))
 
     def choose_source(self):
         path, _ = QFileDialog.getOpenFileName(
@@ -181,8 +169,8 @@ class ImageDialog(QDialog):
     def prepare_generator(self):
         answer = QMessageBox.question(
             self, "Скачать модель изображений?",
-            "Будут скачаны CPU-движок, SD1.5 Uncensored Photoreal (~2,14 ГБ) и LCM-LoRA (~135 МБ). "
-            "Встроенного фильтра готовых изображений в Neiro не будет. На N150 генерация может быть медленной. Продолжить?",
+            "Будут скачаны CPU-движок и одна модель DreamShaper 8 (~2,13 ГБ). "
+            "Генерация выполняется локально на CPU; на N150 один результат может занимать 10–15 минут или дольше. Продолжить?",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
         )
         if answer != QMessageBox.StandardButton.Yes:
@@ -230,7 +218,8 @@ class ImageDialog(QDialog):
                 prompt,
                 source_image=source_image,
                 strength=strength,
-                steps=4,
+                steps=25,
+                negative_prompt=self.negative_prompt.text(),
                 progress=report,
             )
 
@@ -256,13 +245,13 @@ class ImageDialog(QDialog):
 
     def _set_busy(self, busy: bool):
         for widget in (
-            self.prepare_button, self.custom_button, self.prompt,
+            self.prepare_button, self.prompt, self.negative_prompt,
             self.source_button, self.clear_source_button, self.strength,
             self.generate_button,
         ):
             widget.setEnabled(not busy)
-        if not busy and self.engine._model_is_ready() and self.engine._find_cli() and self.engine.lcm_lora_path.is_file():
-            self.prepare_button.setText("Модель уже встроена — готово")
+        if not busy and self.engine._model_is_ready() and self.engine._find_cli():
+            self.prepare_button.setText("DreamShaper 8 уже установлена")
             self.prepare_button.setEnabled(False)
 
     def save_image(self):
