@@ -35,6 +35,7 @@ Name: "desktopicon"; Description: "Создать ярлык на рабочем
 Type: filesandordirs; Name: "{app}\models\sd15-uncensored-photoreal"
 Type: filesandordirs; Name: "{app}\models\meinamix-meina-v11"
 Type: filesandordirs; Name: "{app}\models\loras"
+Type: files; Name: "{app}\models\checkpoints\DreamShaper_8_pruned.safetensors"
 
 [Files]
 Source: "..\dist\Neiro.exe"; DestDir: "{app}"; Flags: ignoreversion
