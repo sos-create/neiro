@@ -49,7 +49,7 @@ def test_image_dialog_renders_controls_and_safe_mode(qapp, tmp_path, monkeypatch
 
     for widget_name in (
         "model_status", "model_combo", "prepare_button", "prompt", "negative_prompt",
-        "source_button", "clear_source_button", "strength",
+        "source_button", "clear_source_button", "mask_button", "mask_label", "strength",
         "preview", "status", "generate_button", "save_button",
     ):
         assert getattr(dialog, widget_name).isVisible(), f"{widget_name} is not visible"
@@ -59,10 +59,27 @@ def test_image_dialog_renders_controls_and_safe_mode(qapp, tmp_path, monkeypatch
     assert not hasattr(dialog, "custom_button")
     assert "AbyssOrangeMix3 A1" in dialog.model_status.text()
     assert dialog.model_combo.currentData() == "aom3a1"
+    assert not dialog.mask_button.isEnabled()
     assert not dialog.save_button.isEnabled()
     dialog.close()
     parent.close()
     qapp.processEvents()
+
+
+def test_mask_canvas_tracks_brush_strokes_and_can_clear(qapp):
+    from PySide6.QtGui import QImage, QColor, QPainterPath
+    from PySide6.QtCore import QPointF
+    canvas_image = QImage(320, 240, QImage.Format.Format_RGB32)
+    canvas_image.fill(QColor("white"))
+    canvas = ui.MaskCanvas(canvas_image)
+    assert not canvas.has_mask()
+    path = QPainterPath(QPointF(40, 40))
+    path.lineTo(QPointF(120, 120))
+    canvas.strokes.append((path, 24))
+    canvas.redraw_mask()
+    assert canvas.has_mask()
+    canvas.clear_mask()
+    assert not canvas.has_mask()
 
 
 def test_busy_state_disables_image_actions_and_restores_them(qapp, tmp_path, monkeypatch):
