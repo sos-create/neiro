@@ -106,6 +106,15 @@ _CLOTHING_TAGS = {
 }
 
 
+def is_russian_clothing_removal_request(source_prompt: str) -> bool:
+    """Recognize an affirmative clothing-removal instruction, excluding negated requests."""
+    normalized_source = source_prompt.casefold().replace("ё", "е")
+    return bool(
+        _FULL_NUDITY_REQUEST.search(normalized_source)
+        and not _NEGATED_NUDITY_REQUEST.search(normalized_source)
+    )
+
+
 def preserve_russian_image_intent(source_prompt: str, translated_prompt: str) -> str:
     """Restore critical Russian clothing-removal intent that a small translator may omit."""
     tags = [
@@ -113,10 +122,7 @@ def preserve_russian_image_intent(source_prompt: str, translated_prompt: str) ->
         for tag in re.split(r"[,;\n]+", translated_prompt)
         if tag.strip()
     ]
-    normalized_source = source_prompt.casefold().replace("ё", "е")
-    if _NEGATED_NUDITY_REQUEST.search(normalized_source):
-        return ", ".join(dict.fromkeys(tags))
-    if _FULL_NUDITY_REQUEST.search(normalized_source):
+    if is_russian_clothing_removal_request(source_prompt):
         tags = [
             tag for tag in tags
             if tag.casefold().strip() not in _CLOTHING_TAGS
