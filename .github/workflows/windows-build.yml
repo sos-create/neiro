@@ -63,10 +63,10 @@ jobs:
         run: python tools/smoke_inference_extended.py
       - name: Import smoke test
         run: |
-          python -c "from neiro.engines import LocalLLM; from neiro.image_tools import ImageEngine; from huggingface_hub import snapshot_download; from neiro.ui import MainWindow; print('Neiro imports OK')"
+          python -c "from neiro.engines import LocalLLM; from neiro.image_tools import ImageEngine; from neiro.translator import OfflinePromptTranslator; from huggingface_hub import snapshot_download; from neiro.ui import MainWindow; print('Neiro imports OK')"
       - name: Build standalone application
         run: |
-          pyinstaller --noconfirm --clean --onefile --windowed --name Neiro --hidden-import PySide6.QtCore --hidden-import PySide6.QtGui --hidden-import PySide6.QtWidgets --hidden-import ddgs --collect-all huggingface_hub --collect-all onnxruntime --hidden-import onnxruntime.capi.onnxruntime_pybind11_state main.py
+          pyinstaller --noconfirm --clean --onefile --windowed --name Neiro --hidden-import PySide6.QtCore --hidden-import PySide6.QtGui --hidden-import PySide6.QtWidgets --hidden-import ddgs --collect-all huggingface_hub --collect-all onnxruntime --collect-all ctranslate2 --collect-all sentencepiece --hidden-import onnxruntime.capi.onnxruntime_pybind11_state main.py
       - name: Install Inno Setup compiler
         run: choco install innosetup --yes --no-progress
       - name: Build one-file offline installer
