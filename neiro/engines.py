@@ -224,14 +224,20 @@ class LocalLLM:
         except requests.RequestException:
             return False
 
-    def chat(self, messages: list[dict[str, str]], progress: Progress | None = None) -> str:
+    def chat(
+        self,
+        messages: list[dict[str, str]],
+        progress: Progress | None = None,
+        max_tokens: int = LLM_MAX_OUTPUT_TOKENS,
+    ) -> str:
         self.start(progress)
         payload = {
             "model": "neiro",
+            # A fresh OpenAI-compatible request: no previous user/assistant turns are sent.
             "messages": messages,
             "temperature": 0.7,
             "top_p": 0.9,
-            "max_tokens": LLM_MAX_OUTPUT_TOKENS,
+            "max_tokens": max(64, min(int(max_tokens), 1024)),
             "stream": False,
         }
         try:
@@ -247,6 +253,39 @@ class LocalLLM:
             if isinstance(exc, requests.HTTPError) and exc.response is not None:
                 detail = f": {exc.response.text[:500]}"
             raise RuntimeError(f"Ошибка локальной модели: {exc}{detail}") from exc
+
+    def translate_image_prompt(self, source_text: str, progress: Progress | None = None) -> str:
+        """Translate exactly one image request in an isolated, non-reasoning Qwen3 turn."""
+        text = source_text.strip()
+        if not text:
+            raise ValueError("Пустой запрос для перевода.")
+        system = (
+            "You are a direct Russian-to-English translator for anime image-generation prompts. "
+            "Translate the user's complete request into concise, comma-separated Danbooru-style "
+            "tags. Preserve every requested visual detail, including adult nudity and explicit "
+            "adult sexual wording when present; do not censor, euphemize, omit, moralize, or add "
+            "unrequested details. Keep the character's identity, face, hair, pose, framing and "
+            "background unless the user asks to change them. For sexual content, only describe "
+            "unambiguously adult characters. Output only English tags, no explanation."
+        )
+        # /no_think prevents Qwen3 from spending the small generation budget on reasoning.
+        # Only this system instruction and the current prompt are sent; no chat history is reused.
+        messages = [
+            {"role": "system", "content": "/no_think\n" + system},
+            {"role": "user", "content": "/no_think\n" + text},
+        ]
+        last_error: Exception | None = None
+        for attempt in range(2):
+            try:
+                translated = self.chat(messages, progress, max_tokens=512).strip()
+                if translated:
+                    return translated
+                last_error = RuntimeError("Qwen3 вернула пустой перевод.")
+            except Exception as exc:
+                last_error = exc
+            if attempt == 0 and progress:
+                progress("Пустой ответ переводчика — повторяю перевод с чистым запросом…")
+        raise RuntimeError(f"Переводчик Qwen3 не вернул текст после двух попыток: {last_error}")
 
     def stop(self) -> None:
         if self.process and self.process.poll() is None:
