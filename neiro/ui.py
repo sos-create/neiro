@@ -9,8 +9,11 @@ import traceback
 from pathlib import Path
 from uuid import uuid4
 
-from PySide6.QtCore import QThread, Signal, Qt, QUrl
-from PySide6.QtGui import QDesktopServices, QFont, QFontDatabase, QPixmap
+from PySide6.QtCore import QThread, Signal, Qt, QUrl, QPointF, QRectF
+from PySide6.QtGui import (
+    QDesktopServices, QFont, QFontDatabase, QPixmap, QImage,
+    QPainter, QPainterPath, QPen, QColor,
+)
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QDialog, QFileDialog, QInputDialog, QHBoxLayout, QLabel, QListWidget,
     QListWidgetItem, QMainWindow, QMessageBox, QPushButton, QScrollArea,
@@ -46,6 +49,149 @@ class Worker(QThread):
             self.failed.emit(f"{exc}\n\n{traceback.format_exc(limit=3)}")
 
 
+class MaskCanvas(QWidget):
+    """Paint white edit regions over a source image while keeping a same-size binary mask."""
+
+    def __init__(self, source: QImage, parent=None):
+        super().__init__(parent)
+        self.source = source.convertToFormat(QImage.Format.Format_RGB32)
+        self.mask = QImage(self.source.size(), QImage.Format.Format_RGB32)
+        self.mask.fill(QColor("black"))
+        self.brush_size = 32
+        self.strokes: list[tuple[QPainterPath, int]] = []
+        self.current_path: QPainterPath | None = None
+        self.setMinimumSize(420, 320)
+        self.setMouseTracking(True)
+
+    def target_rect(self) -> QRectF:
+        if self.source.isNull():
+            return QRectF()
+        scale = min(self.width() / self.source.width(), self.height() / self.source.height())
+        width = self.source.width() * scale
+        height = self.source.height() * scale
+        return QRectF((self.width() - width) / 2, (self.height() - height) / 2, width, height)
+
+    def image_point(self, position: QPointF) -> QPointF | None:
+        rect = self.target_rect()
+        if not rect.contains(position):
+            return None
+        return QPointF(
+            (position.x() - rect.x()) * self.source.width() / rect.width(),
+            (position.y() - rect.y()) * self.source.height() / rect.height(),
+        )
+
+    def set_brush_size(self, value: int) -> None:
+        self.brush_size = max(4, int(value))
+
+    def clear_mask(self) -> None:
+        self.strokes.clear()
+        self.current_path = None
+        self.mask.fill(QColor("black"))
+        self.update()
+
+    def has_mask(self) -> bool:
+        return bool(self.strokes)
+
+    def redraw_mask(self) -> None:
+        self.mask.fill(QColor("black"))
+        painter = QPainter(self.mask)
+        for path, width in self.strokes:
+            pen = QPen(QColor("white"), width, Qt.PenStyle.SolidLine,
+                       Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
+            painter.setPen(pen)
+            painter.drawPath(path)
+        painter.end()
+        self.update()
+
+    def paintEvent(self, _event):
+        painter = QPainter(self)
+        painter.fillRect(self.rect(), QColor("#10141d"))
+        rect = self.target_rect()
+        if not rect.isEmpty():
+            painter.drawImage(rect, self.source)
+            painter.save()
+            painter.translate(rect.topLeft())
+            painter.scale(rect.width() / self.source.width(), rect.height() / self.source.height())
+            for path, width in self.strokes:
+                pen = QPen(QColor(255, 65, 85, 165), width, Qt.PenStyle.SolidLine,
+                           Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
+                painter.setPen(pen)
+                painter.drawPath(path)
+            painter.restore()
+        painter.end()
+
+    def mousePressEvent(self, event):
+        if event.button() != Qt.MouseButton.LeftButton:
+            return
+        point = self.image_point(event.position())
+        if point is None:
+            return
+        self.current_path = QPainterPath(point)
+        self.strokes.append((self.current_path, self.brush_size))
+        self.redraw_mask()
+
+    def mouseMoveEvent(self, event):
+        if self.current_path is None or not (event.buttons() & Qt.MouseButton.LeftButton):
+            return
+        point = self.image_point(event.position())
+        if point is None:
+            return
+        self.current_path.lineTo(point)
+        self.redraw_mask()
+
+    def mouseReleaseEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.current_path = None
+
+
+class MaskEditorDialog(QDialog):
+    def __init__(self, source: QImage, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Neiro — выделение области изменения")
+        self.resize(760, 620)
+        self.mask_image: QImage | None = None
+
+        layout = QVBoxLayout(self)
+        hint = QLabel(
+            "Закрась красным только те участки, которые нужно изменить. "
+            "Для сохранения персонажа не закрашивай лицо, волосы и фон. "
+            "Всё, что осталось без маски, будет сохранено из исходника."
+        )
+        hint.setWordWrap(True)
+        layout.addWidget(hint)
+
+        self.canvas = MaskCanvas(source, self)
+        layout.addWidget(self.canvas, 1)
+
+        brush_row = QHBoxLayout()
+        brush_row.addWidget(QLabel("Размер кисти"))
+        self.brush = QSlider(Qt.Orientation.Horizontal)
+        self.brush.setRange(4, 100)
+        self.brush.setValue(32)
+        self.brush.valueChanged.connect(self.canvas.set_brush_size)
+        brush_row.addWidget(self.brush, 1)
+        self.clear_button = QPushButton("Очистить выделение")
+        self.clear_button.clicked.connect(self.canvas.clear_mask)
+        brush_row.addWidget(self.clear_button)
+        layout.addLayout(brush_row)
+
+        buttons = QHBoxLayout()
+        self.apply_button = QPushButton("Применить маску")
+        self.apply_button.clicked.connect(self.apply_mask)
+        buttons.addWidget(self.apply_button)
+        cancel_button = QPushButton("Отмена")
+        cancel_button.clicked.connect(self.reject)
+        buttons.addWidget(cancel_button)
+        layout.addLayout(buttons)
+
+    def apply_mask(self):
+        if not self.canvas.has_mask():
+            QMessageBox.information(self, "Нет выделения", "Сначала закрась область, которую нужно изменить.")
+            return
+        self.mask_image = self.canvas.mask.convertToFormat(QImage.Format.Format_Grayscale8)
+        self.accept()
+
+
 class ImageDialog(QDialog):
     def __init__(self, parent=None, initial_image: str | None = None):
         super().__init__(parent)
@@ -60,6 +206,7 @@ class ImageDialog(QDialog):
         self.engine = ImageEngine()
         self.text_engine = getattr(parent, "llm", None)
         self.source_image = initial_image
+        self.mask_image_path: Path | None = None
         self.generated_path: Path | None = None
         self.worker: Worker | None = None
 
@@ -114,6 +261,16 @@ class ImageDialog(QDialog):
         self.clear_source_button.clicked.connect(self.clear_source)
         source_row.addWidget(self.clear_source_button)
         root.addLayout(source_row)
+
+        mask_row = QHBoxLayout()
+        self.mask_label = QLabel("Маска не задана — можно отметить область кистью.")
+        self.mask_label.setObjectName("muted")
+        mask_row.addWidget(self.mask_label, 1)
+        self.mask_button = QPushButton("Выделить область кистью")
+        self.mask_button.clicked.connect(self.edit_mask)
+        self.mask_button.setEnabled(bool(self.source_image))
+        mask_row.addWidget(self.mask_button)
+        root.addLayout(mask_row)
 
         options = QHBoxLayout()
         options.addWidget(QLabel("Сила изменения"))
@@ -181,19 +338,49 @@ class ImageDialog(QDialog):
     def _source_label(self) -> str:
         return f"Исходник: {Path(self.source_image).name}" if self.source_image else "Исходное изображение не выбрано"
 
+    def _clear_mask(self) -> None:
+        if self.mask_image_path:
+            self.mask_image_path.unlink(missing_ok=True)
+        self.mask_image_path = None
+        self.mask_label.setText("Маска не задана — можно отметить область кистью.")
+
+    def edit_mask(self):
+        if not self.source_image:
+            QMessageBox.information(self, "Нет исходника", "Сначала выбери исходное изображение.")
+            return
+        source = QImage(str(self.source_image))
+        if source.isNull():
+            QMessageBox.critical(self, "Ошибка", "Не удалось открыть исходное изображение.")
+            return
+        editor = MaskEditorDialog(source, self)
+        if editor.exec() == QDialog.DialogCode.Accepted and editor.mask_image is not None:
+            self._clear_mask()
+            mask_dir = DATA_DIR / "source-cache"
+            mask_dir.mkdir(parents=True, exist_ok=True)
+            mask_path = mask_dir / f"neiro-user-mask-{uuid4().hex}.png"
+            if not editor.mask_image.save(str(mask_path), "PNG"):
+                QMessageBox.critical(self, "Ошибка", "Не удалось сохранить маску.")
+                return
+            self.mask_image_path = mask_path
+            self.mask_label.setText("Маска готова: будут изменены только выделенные участки.")
+
     def choose_source(self):
         path, _ = QFileDialog.getOpenFileName(
             self, "Исходное изображение", str(Path.home()),
             "Изображения (*.png *.jpg *.jpeg *.webp *.bmp)",
         )
         if path:
+            self._clear_mask()
             self.source_image = path
             self.source_label.setText(self._source_label())
+            self.mask_button.setEnabled(True)
             self.generate_button.setText("Изменить изображение")
 
     def clear_source(self):
+        self._clear_mask()
         self.source_image = None
         self.source_label.setText(self._source_label())
+        self.mask_button.setEnabled(False)
         self.generate_button.setText("Создать изображение")
 
     def prepare_generator(self):
@@ -242,6 +429,19 @@ class ImageDialog(QDialog):
             prompt,
             flags=re.IGNORECASE,
         ))
+        mask_image = self.mask_image_path
+        if major_edit and not mask_image:
+            QMessageBox.information(
+                self, "Нужно выделить одежду",
+                "Чтобы не менять лицо и внешность персонажа, сначала закрась кистью только одежду. "
+                "Не выделяй лицо, волосы и фон.",
+            )
+            self.edit_mask()
+            mask_image = self.mask_image_path
+            if not mask_image:
+                return
+        if major_edit and mask_image:
+            strength = max(strength, 0.78)
         self._set_busy(True)
         self.save_button.setEnabled(False)
 
@@ -250,8 +450,8 @@ class ImageDialog(QDialog):
         def task(report):
             generation_prompt = prompt
             has_cyrillic = any("\u0400" <= char <= "\u04ff" for char in prompt)
-            if major_edit:
-                report("Запрошено крупное изменение исходника: сила изменения повышена до 0.82.")
+            if major_edit and mask_image:
+                report("Изменяется только нарисованная область одежды; лицо и остальная часть исходника сохраняются.")
             if has_cyrillic:
                 if not self.text_engine:
                     raise RuntimeError("Для русскоязычных запросов нужен локальный переводчик Qwen3.")
@@ -282,6 +482,7 @@ class ImageDialog(QDialog):
             return self.engine.generate(
                 generation_prompt,
                 source_image=source_image,
+                mask_image=mask_image,
                 strength=strength,
                 steps=25,
                 negative_prompt=negative_prompt,
@@ -311,8 +512,8 @@ class ImageDialog(QDialog):
     def _set_busy(self, busy: bool):
         for widget in (
             self.prepare_button, self.model_combo, self.prompt, self.negative_prompt,
-            self.source_button, self.clear_source_button, self.strength,
-            self.generate_button,
+            self.source_button, self.clear_source_button, self.mask_button,
+            self.strength, self.generate_button,
         ):
             widget.setEnabled(not busy)
         if not busy:
