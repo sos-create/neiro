@@ -77,17 +77,6 @@ DEFAULT_NEGATIVE_PROMPT = (
     "text, watermark, signature"
 )
 
-IMAGE_PROMPT_TRANSLATION_SYSTEM_PROMPT = (
-    "Convert Russian image requests into concise, comma-separated English Danbooru-style "
-    "tags for anime diffusion checkpoints. Output ONLY positive prompt tags; no explanation. "
-    "Preserve identity, face, hairstyle, pose, framing and background unless explicitly changed. "
-    "Requested edits override source attributes: when the user asks to remove clothing, describe "
-    "the requested final state, not the original outfit. For human or humanoid sexual contexts, "
-    "the character must be unambiguously adult (21+). Never sexualize minors or minor-coded characters. "
-    "Do not invent clothes or details that contradict the request. Do not output negative tags."
-)
-
-
 _FULL_NUDITY_REQUEST = re.compile(
     r"(?:раздень\w*|раздет\w*|обнаж\w*|"
     r"без\s+(?:всякой\s+)?одежд\w*|"
