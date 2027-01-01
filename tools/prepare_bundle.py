@@ -30,6 +30,7 @@ from neiro.translator import (
     TRANSLATOR_REPO,
     TRANSLATOR_REVISION,
     TRANSLATOR_DIRNAME,
+    TRANSLATOR_REQUIRED_FILES,
     OfflinePromptTranslator,
 )
 
@@ -105,7 +106,7 @@ def main() -> None:
 
     required = [image_checkpoint, text_model] + [
         MODELS / TRANSLATOR_DIRNAME / name
-        for name in translator.TRANSLATOR_REQUIRED_FILES
+        for name in TRANSLATOR_REQUIRED_FILES
     ]
     missing_files = [str(path.relative_to(BUNDLE)) for path in required if not path.is_file()]
     if missing_files:
