@@ -101,7 +101,7 @@ def main() -> None:
         raise RuntimeError("OpenPose ControlNet metadata is invalid")
     if len(AOM3A1_MODEL_SHA256) != 64 or not AOM3A1_MODEL_FILENAME.endswith(".safetensors"):
         raise RuntimeError("Optional AOM3A1 model metadata is invalid")
-    print("[models] Hassaku, Qwen3 and compatible OpenPose bundle verified")
+    print("[models] Hassaku and Qwen3 offline bundle verified; OpenPose is on-demand")
     print("[models] Optional AOM3A1 metadata verified (on-demand download)")
 
     with tempfile.TemporaryDirectory(prefix="neiro-fast-smoke-") as temp:
@@ -201,7 +201,7 @@ def main() -> None:
             "OpenPose ControlNet load",
             240,
         )
-        print("[controlnet] real bundled checkpoint loaded by stable-diffusion.cpp")
+        print("[controlnet] on-demand checkpoint downloaded and loaded by stable-diffusion.cpp")
 
         # The full product still defaults to 512px / 25 steps. Only the CI smoke
         # render is reduced to 256px / one denoising step to keep the build short.
