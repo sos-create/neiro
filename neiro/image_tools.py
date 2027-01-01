@@ -613,7 +613,7 @@ class ImageEngine:
         script = DATA_DIR / script_name
         script.write_text(script_source, encoding="utf-8")
         output_pattern = (GENERATED_DIR / f"neiro-{stamp}-{job_id}_%05d.png").as_posix()
-        effective_steps = max(15, min(int(steps), 40))
+        effective_steps = max(1, min(int(steps), 40))
         cfg_scale = IMAGE_CFG_SCALE
 
         prepared_source: Path | None = None
