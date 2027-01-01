@@ -152,7 +152,7 @@ def test_generation_passes_russian_prompt_and_enforces_ram_budget(tmp_path, monk
 
     assert result.is_file()
     args = captured["args"]
-    assert any(arg == f"prompt=masterpiece, best quality, {prompt}" for arg in args)
+    assert any(arg == f"prompt=masterpiece, best quality, safe, {prompt}" for arg in args)
     assert "--max-ram" in args
     assert args[args.index("--max-ram") + 1] == f"{IMAGE_MANAGED_WEIGHT_RAM_GIB:.1f}"
     assert captured["kwargs"]["memory_limit_gib"] == IMAGE_PROCESS_RAM_LIMIT_GIB
