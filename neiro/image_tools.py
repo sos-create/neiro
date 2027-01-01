@@ -81,6 +81,10 @@ MAX_IMAGE_SIDE = 512
 IMAGE_DIMENSION_MULTIPLE = 64
 IMAGE_STEPS = 20
 IMAGE_CFG_SCALE = 4.0
+ANIMA_NEGATIVE_PROMPT = (
+    "worst quality, low quality, score_1, score_2, score_3, artist name, "
+    "blurry, jpeg artifacts, chromatic aberration"
+)
 MAX_SOURCE_IMAGE_BYTES = 30 * 1024 * 1024
 MAX_SOURCE_IMAGE_PIXELS = 80_000_000
 MAX_PROMPT_CHARS = 6000
@@ -229,18 +233,18 @@ fn main() {
 
 
 _NSFW_TERMS = re.compile(
-    r"(?:\\bhentai\\b|\\bnsfw\\b|\\bexplicit\\b|\\bnude\\b|\\bnudity\\b|"
-    r"\\bnaked\\b|\\btopless\\b|\\bsex(?:ual)?\\b|хентай|ню\\b|"
-    r"эрот\\w*|порн\\w*|обнаж\\w*|гол(?:ая|ый|ое|ые|ым|ую|ой)|"
-    r"раздеть|раздева\\w*|без\\s+одежды|секс\\w*)",
+    r"(?:\bhentai\b|\bnsfw\b|\bexplicit\b|\bnude\b|\bnudity\b|"
+    r"\bnaked\b|\btopless\b|\bsex(?:ual)?\b|хентай|ню\b|"
+    r"эрот\w*|порн\w*|обнаж\w*|гол(?:ая|ый|ое|ые|ым|ую|ой)|"
+    r"раздеть|раздева\w*|без\s+одежды|секс\w*)",
     re.IGNORECASE,
 )
-_HENTAI_TERMS = re.compile(r"(?:\\bhentai\\b|хентай)", re.IGNORECASE)
+_HENTAI_TERMS = re.compile(r"(?:\bhentai\b|хентай)", re.IGNORECASE)
 _MINOR_TERMS = re.compile(
-    r"(?:\\bunderage\\b|\\bminor\\b|\\bchild(?:ren)?\\b|\\bkid\\b|"
-    r"\\bloli\\b|\\bshota\\b|\\bteen(?:ager)?\\b|\\bschoolgirl\\b|"
-    r"\\bschoolboy\\b|несовершеннолетн\\w*|малолетн\\w*|детск\\w*|"
-    r"реб[её]нок|школьниц\\w*|школьник\\w*|подрост\\w*)",
+    r"(?:\bunderage\b|\bminor\b|\bchild(?:ren)?\b|\bkid\b|"
+    r"\bloli\b|\bshota\b|\bteen(?:ager)?\b|\bschoolgirl\b|"
+    r"\bschoolboy\b|несовершеннолетн\w*|малолетн\w*|детск\w*|"
+    r"реб[её]нок|школьниц\w*|школьник\w*|подрост\w*)",
     re.IGNORECASE,
 )
 
