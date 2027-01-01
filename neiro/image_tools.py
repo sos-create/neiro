@@ -573,6 +573,7 @@ class ImageEngine:
         steps: int = IMAGE_STEPS,
         negative_prompt: str = DEFAULT_NEGATIVE_PROMPT,
         progress: Progress | None = None,
+        allow_low_steps: bool = False,
     ) -> Path:
         prompt = prompt.strip()
         negative_prompt = negative_prompt.strip()
@@ -613,7 +614,8 @@ class ImageEngine:
         script = DATA_DIR / script_name
         script.write_text(script_source, encoding="utf-8")
         output_pattern = (GENERATED_DIR / f"neiro-{stamp}-{job_id}_%05d.png").as_posix()
-        effective_steps = max(1, min(int(steps), 40))
+        step_floor = 1 if allow_low_steps else 15
+        effective_steps = max(step_floor, min(int(steps), 40))
         cfg_scale = IMAGE_CFG_SCALE
 
         prepared_source: Path | None = None
