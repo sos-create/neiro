@@ -149,6 +149,16 @@ jobs:
           if ($uninstallProcess.ExitCode -ne 0) {
             throw "Silent uninstall failed with exit code $($uninstallProcess.ExitCode)"
           }
+          $appPayload = @(
+            (Join-Path $appDir "Neiro.exe"),
+            (Join-Path $appDir "models\anima\anima-turbo-v1.2-Q4_K.gguf"),
+            (Join-Path $appDir "runtime\stable-diffusion"),
+            (Join-Path $appDir "LICENSE-ANIMA-CircleStone.md"),
+            (Join-Path $appDir "NOTICE-ANIMA.txt")
+          )
+          foreach ($item in $appPayload) {
+            if (Test-Path $item) { throw "Application payload remained after uninstall: $item" }
+          }
           if (!(Test-Path (Join-Path $workspace "generated\keep.png"))) { throw "Uninstall deleted generated user image" }
           if (!(Test-Path (Join-Path $workspace "attachments\keep.txt"))) { throw "Uninstall deleted user attachment" }
           Remove-Item -Path "HKCU:\Software\Neiro" -Recurse -Force -ErrorAction SilentlyContinue
