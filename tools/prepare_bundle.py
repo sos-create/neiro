@@ -55,8 +55,7 @@ def main() -> None:
     MODELS.mkdir(parents=True, exist_ok=True)
     RUNTIME.mkdir(parents=True, exist_ok=True)
 
-    # Keep exactly one bundled image checkpoint. Remove assets from older
-    # Neiro builds so the installer does not silently carry multiple models.
+    # Keep exactly one Hassaku image checkpoint and remove legacy DreamShaper assets.
     shutil.rmtree(MODELS / "sd15-uncensored-photoreal", ignore_errors=True)
     shutil.rmtree(MODELS / "dreamshaper-8", ignore_errors=True)
     shutil.rmtree(MODELS / "meinamix-meina-v11", ignore_errors=True)
