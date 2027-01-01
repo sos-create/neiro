@@ -33,6 +33,7 @@ def test_installer_only_cleans_known_neiro_workspace_subfolders():
     script = INSTALLER_SCRIPT.read_text(encoding="utf-8")
     assert "Software\\Neiro" in script
     assert "Workspace" in script
-    assert "GetWindowsDir()" in script
-    assert "GetSystemDir()" in script
+    assert "ExpandConstant('{win}')" in script
+    assert "ExpandConstant('{sys}')" in script
+    assert "GetEnv('USERPROFILE')" in script
     assert "DriveRoot" in script
