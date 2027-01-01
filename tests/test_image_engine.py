@@ -192,6 +192,20 @@ def test_image_engine_prefers_bundled_openpose_controlnet(tmp_path, monkeypatch)
     assert engine.controlnet_path.is_file()
 
 
+def test_image_engine_uses_user_data_for_optional_controlnet_when_not_bundled(tmp_path, monkeypatch):
+    import neiro.image_tools as module
+
+    bundled_models = tmp_path / "bundle-models"
+    user_models = tmp_path / "user-models"
+    monkeypatch.setattr(module, "BUNDLED_MODELS_DIR", bundled_models)
+    monkeypatch.setattr(module, "MODELS_DIR", user_models)
+
+    engine = module.ImageEngine()
+    expected = user_models / "controlnet" / module.CONTROLNET_MODEL_FILENAME
+    assert engine.controlnet_path == expected
+    assert not bundled_models.joinpath("controlnet").exists()
+
+
 def test_local_llm_uses_bundled_model_and_runtime(tmp_path, monkeypatch):
     import neiro.engines as module
 
