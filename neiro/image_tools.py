@@ -251,7 +251,7 @@ fn main() {
         binary_mask, size = [width, height], axes = [1, 2], mode = "nearest_exact"
     )
     feathered = tensor::gaussian_blur(image::to_f32(region), radius = 6, sigma = 3.0)
-    blend_mask = tensor::affine(feathered, scale = 0.00392156862745, offset = 0.0)
+    blend_mask = feathered
     encode_rng = make_rng(rng_type, seed = seed)
     base = vae_to_unet_latents(vae, vae_encode(vae, pixels, rng = encode_rng))
     positive = encode_prompt(text, prompt, width = width, height = height)
