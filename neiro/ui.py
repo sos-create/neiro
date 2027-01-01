@@ -262,7 +262,7 @@ class ImageDialog(QDialog):
         title = QLabel("Anima Turbo v1.2 · генератор аниме")
         title.setObjectName("muted")
         header.addWidget(title, 1)
-        self.ram_label = QLabel("CPU · RAM ≤ 6 ГБ · русский ввод")
+        self.ram_label = QLabel("CPU · лимит процесса ≤ 6 ГБ · русский ввод")
         self.ram_label.setObjectName("muted")
         header.addWidget(self.ram_label)
         root.addLayout(header)
