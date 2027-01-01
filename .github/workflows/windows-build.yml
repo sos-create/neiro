@@ -121,7 +121,9 @@ jobs:
             (Join-Path $appDir "models\anima\anima-turbo-v1.2-Q4_K.gguf"),
             (Join-Path $appDir "models\anima\qwen_3_06b_base.safetensors"),
             (Join-Path $appDir "models\anima\qwen_image_vae.safetensors"),
-            (Join-Path $appDir "runtime\stable-diffusion")
+            (Join-Path $appDir "runtime\stable-diffusion"),
+            (Join-Path $appDir "LICENSE-ANIMA-CircleStone.md"),
+            (Join-Path $appDir "NOTICE-ANIMA.txt")
           )
           foreach ($item in $required) {
             if (!(Test-Path $item)) { throw "New installation file missing: $item" }
