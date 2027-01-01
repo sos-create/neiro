@@ -26,12 +26,6 @@ from neiro.image_tools import (
     SD_SHA256,
     SD_URL,
 )
-from neiro.pose import (
-    CONTROLNET_MODEL_FILENAME,
-    CONTROLNET_MODEL_SHA256,
-    CONTROLNET_MODEL_URL,
-)
-
 
 BUNDLE = ROOT / "bundle"
 MODELS = BUNDLE / "models"
@@ -84,16 +78,6 @@ def main() -> None:
     extract_runtime(SD_URL, SD_SHA256, "stable-diffusion", "sd-cli.exe")
     extract_runtime(LLAMA_URL, LLAMA_SHA256, "llama", "llama-server.exe")
 
-    # Bundle the original-format SD1.5 OpenPose checkpoint expected by
-    # stable-diffusion.cpp so pose editing works without a post-install download.
-    controlnet_checkpoint = MODELS / "controlnet" / CONTROLNET_MODEL_FILENAME
-    controlnet_checkpoint.parent.mkdir(parents=True, exist_ok=True)
-    if not controlnet_checkpoint.is_file():
-        print("Downloading compatible OpenPose ControlNet...")
-        _download(CONTROLNET_MODEL_URL, controlnet_checkpoint, CONTROLNET_MODEL_SHA256)
-    if not controlnet_checkpoint.is_file() or controlnet_checkpoint.stat().st_size < 700_000_000:
-        raise RuntimeError("OpenPose ControlNet checkpoint is missing or unexpectedly small")
-
     metadata = BUNDLE / "MODEL_SOURCES.txt"
     metadata.write_text(
         "Neiro offline bundle\\n"
@@ -101,16 +85,13 @@ def main() -> None:
         f"Image model file: {SD_MODEL_FILENAME}\\n"
         f"Image model SHA256: {SD_MODEL_SHA256}\\n"
         "Image model license: check the original creator terms on Civitai model 2583, version 62528.\\n"
-        f"Pose model: {CONTROLNET_MODEL_URL}\\n"
-        f"Pose model SHA256: {CONTROLNET_MODEL_SHA256}\\n"
-        "Pose model license: OpenRAIL-M; see the upstream model card.\\n"
         f"Text model: {MODEL_URL}\\n"
         "Text model license and usage conditions: see the publisher's model card.\\n"
         "CPU runtimes: stable-diffusion.cpp and llama.cpp; see their upstream licenses.\\n",
         encoding="utf-8",
     )
 
-    required = [image_checkpoint, text_model, controlnet_checkpoint]
+    required = [image_checkpoint, text_model]
     missing_files = [str(path.relative_to(BUNDLE)) for path in required if not path.is_file()]
     if missing_files:
         raise RuntimeError("Bundle validation failed: " + ", ".join(missing_files))
@@ -121,7 +102,7 @@ def main() -> None:
         raise RuntimeError(f"Expected exactly one image model, found: {[p.name for p in image_models]}")
     print(f"Offline payload ready: {total / (1024 ** 3):.2f} GiB")
     print(f"One image model bundled: {SD_MODEL_NAME}")
-    print("Both local models, OpenPose ControlNet, and both CPU runtimes are included.")
+    print("Both local models and both CPU runtimes are included; optional ControlNet downloads on first pose edit.")
 
 
 if __name__ == "__main__":
