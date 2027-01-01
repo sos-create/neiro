@@ -6,6 +6,12 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      extended_inference:
+        description: "Run the long multi-model CPU inference suite"
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -17,7 +23,7 @@ concurrency:
 jobs:
   test-and-build:
     runs-on: windows-latest
-    timeout-minutes: 90
+    timeout-minutes: 45
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -52,6 +58,9 @@ jobs:
           retention-days: 30
       - name: End-to-end CPU inference test (text then image, sequentially)
         run: python tools/smoke_inference.py
+      - name: Extended CPU inference checks (optional)
+        if: github.event_name == 'workflow_dispatch' && inputs.extended_inference
+        run: python tools/smoke_inference_extended.py
       - name: Import smoke test
         run: |
           python -c "from neiro.engines import LocalLLM; from neiro.image_tools import ImageEngine; from huggingface_hub import snapshot_download; from neiro.ui import MainWindow; print('Neiro imports OK')"
