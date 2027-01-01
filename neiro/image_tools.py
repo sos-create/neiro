@@ -74,7 +74,7 @@ ANIMA_VAE_PATH = ANIMA_MODEL_DIR / ANIMA_VAE_FILENAME
 # caps the process commit size, including temporary compute allocations.
 IMAGE_PROCESS_RAM_LIMIT_GIB = 6.0
 IMAGE_MANAGED_WEIGHT_RAM_GIB = 4.6
-IMAGE_MIN_FREE_RAM_GIB = 6.5
+IMAGE_MIN_FREE_RAM_GIB = 2.0
 IMAGE_MIN_FREE_DISK_GIB = 2.0
 IMAGE_CPU_THREADS = min(max(2, __import__("os").cpu_count() or 2), 4)
 
