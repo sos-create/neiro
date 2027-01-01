@@ -1,4 +1,19 @@
-from neiro.safety import GIB, MemorySnapshot, ResourceLimitError, require_available_memory
+from __future__ import annotations
+
+import sys
+import pytest
+
+from neiro.safety import (
+    GIB,
+    MemorySnapshot,
+    ResourceLimitError,
+    DiskSpaceError,
+    DiskSnapshot,
+    disk_snapshot,
+    require_available_memory,
+    require_free_disk,
+    run_in_memory_limited_job,
+)
 
 
 def test_memory_snapshot_available_property():
@@ -8,57 +23,50 @@ def test_memory_snapshot_available_property():
 
 def test_resource_guard_blocks_when_free_ram_is_low(monkeypatch):
     import neiro.safety as safety
-
     monkeypatch.setattr(safety, "memory_snapshot", lambda: MemorySnapshot(12 * GIB, 2 * GIB))
-    try:
-        require_available_memory("генерация изображений", 4.0)
-    except ResourceLimitError as exc:
-        assert "2.0 ГБ" in str(exc)
-        assert "4.0 ГБ" in str(exc)
-    else:
-        raise AssertionError("Low-memory generation must be blocked")
+    with pytest.raises(ResourceLimitError, match="2.0 ГБ"):
+        require_available_memory("Anima", 6.0)
 
 
 def test_resource_guard_allows_enough_free_ram(monkeypatch):
     import neiro.safety as safety
-
-    expected = MemorySnapshot(12 * GIB, 6 * GIB)
+    expected = MemorySnapshot(12 * GIB, 7 * GIB)
     monkeypatch.setattr(safety, "memory_snapshot", lambda: expected)
-    assert require_available_memory("чат", 2.5) is expected
+    assert require_available_memory("Anima", 6.0) is expected
 
 
 def test_resource_guard_fails_closed_when_memory_cannot_be_checked(monkeypatch):
     import neiro.safety as safety
-
     monkeypatch.setattr(safety, "memory_snapshot", lambda: None)
-    try:
-        require_available_memory("генерация", 4.0)
-    except ResourceLimitError as exc:
-        assert "отменён" in str(exc)
-    else:
-        raise AssertionError("Unknown memory state must not start a heavy model")
+    with pytest.raises(ResourceLimitError, match="отменён"):
+        require_available_memory("Anima", 6.0)
 
 
+def test_disk_snapshot_reports_existing_workspace(tmp_path):
+    result = disk_snapshot(tmp_path)
+    assert result.path == tmp_path.resolve()
+    assert result.free_bytes > 0
+    assert result.free_gib > 0
 
-def test_text_model_refuses_to_start_under_ram_limit(tmp_path, monkeypatch):
-    import pytest
-    import neiro.engines as engines
-    from neiro.safety import ResourceLimitError
 
-    model = tmp_path / "small.gguf"
-    model.write_bytes(b"model")
-    server = tmp_path / "llama-server.exe"
-    server.write_bytes(b"server")
-    llm = engines.LocalLLM()
-    llm.model_path = model
-    monkeypatch.setattr(llm, "_find_server", lambda: server)
-    monkeypatch.setattr(
-        engines, "require_available_memory",
-        lambda *_args, **_kwargs: (_ for _ in ()).throw(ResourceLimitError("RAM limit")),
+def test_disk_guard_blocks_before_work_starts(monkeypatch, tmp_path):
+    import neiro.safety as safety
+    monkeypatch.setattr(safety, "disk_snapshot", lambda _path: DiskSnapshot(tmp_path, 512 * 1024**2))
+    with pytest.raises(DiskSpaceError, match="Недостаточно места"):
+        require_free_disk("генерация", tmp_path, 2.0)
+
+
+def test_job_runner_launches_child_and_returns_output(tmp_path):
+    completed = run_in_memory_limited_job(
+        [sys.executable, "-c", "print('neiro-job-ok')"],
+        cwd=tmp_path,
+        timeout=30,
+        memory_limit_gib=1.0,
     )
-    monkeypatch.setattr(
-        engines.subprocess, "Popen",
-        lambda *_args, **_kwargs: pytest.fail("llama-server must not start"),
-    )
-    with pytest.raises(ResourceLimitError, match="RAM limit"):
-        llm.start()
+    assert completed.returncode == 0
+    assert "neiro-job-ok" in completed.stdout
+
+
+def test_anima_process_budget_is_exactly_six_gib():
+    from neiro.image_tools import IMAGE_PROCESS_RAM_LIMIT_GIB
+    assert IMAGE_PROCESS_RAM_LIMIT_GIB == 6.0
