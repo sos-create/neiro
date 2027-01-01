@@ -602,13 +602,7 @@ class ImageDialog(QDialog):
                         raise RuntimeError("Для русскоязычных запросов нужен локальный переводчик Qwen3.")
                     report("Qwen3 переводит русский запрос в английские Danbooru-теги…")
                     try:
-                        translated = self.text_engine.chat(
-                            [
-                                {"role": "system", "content": IMAGE_PROMPT_TRANSLATION_SYSTEM_PROMPT},
-                                {"role": "user", "content": prompt},
-                            ],
-                            report,
-                        ).strip()
+                        translated = self.text_engine.translate_image_prompt(prompt, report).strip()
                         if not translated:
                             raise RuntimeError("Qwen3 вернула пустой перевод.")
                         generation_prompt = preserve_russian_image_intent(prompt, translated)
