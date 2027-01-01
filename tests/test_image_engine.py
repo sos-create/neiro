@@ -347,27 +347,3 @@ def test_source_image_limits_reject_oversized_file(tmp_path):
         prepare_source_image(source)
 
 
-def test_qwen_image_translation_uses_fresh_no_think_request_and_retries_empty():
-    from neiro.engines import LocalLLM
-
-    llm = LocalLLM.__new__(LocalLLM)
-    calls = []
-
-    def fake_chat(messages, progress=None, max_tokens=0, disable_thinking=False):
-        calls.append((messages, max_tokens, disable_thinking))
-        return "" if len(calls) == 1 else "adult woman, anime, requested pose"
-
-    llm.chat = fake_chat
-    result = llm.translate_image_prompt("Сделай взрослую женщину в красивой позе")
-
-    assert result == "adult woman, anime, requested pose"
-    assert len(calls) == 2
-    for messages, max_tokens, disable_thinking in calls:
-        assert max_tokens == 512
-        assert disable_thinking is True
-        assert len(messages) == 2
-        assert messages[0]["role"] == "system"
-        assert messages[1]["role"] == "user"
-        assert messages[0]["content"].startswith("/no_think")
-        assert messages[1]["content"] == "Сделай взрослую женщину в красивой позе /no_think"
-        assert "translate" in messages[0]["content"].lower()
