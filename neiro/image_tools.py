@@ -81,16 +81,9 @@ IMAGE_CPU_THREADS = min(max(2, __import__("os").cpu_count() or 2), 4)
 MAX_IMAGE_SIDE = 512
 IMAGE_DIMENSION_MULTIPLE = 64
 IMAGE_STEPS = 8
-IMAGE_CFG_SCALE = 1.0
 MAX_SOURCE_IMAGE_BYTES = 30 * 1024 * 1024
 MAX_SOURCE_IMAGE_PIXELS = 80_000_000
 MAX_PROMPT_CHARS = 6000
-
-DEFAULT_NEGATIVE_PROMPT = (
-    "worst quality, low quality, blurry, bad anatomy, bad hands, "
-    "extra fingers, missing fingers, fused fingers, malformed limbs, "
-    "text, watermark, signature"
-)
 
 ANIMA_TXT2IMG_DGL = r"""
 var {
@@ -99,13 +92,11 @@ var {
     vae_path = "qwen_image_vae.safetensors"
     output_path = "generated/neiro_%05d.png"
     prompt = "anime illustration, masterpiece"
-    negative_prompt = "worst quality, blurry, bad anatomy"
     seed = 42
     rng_type = "cpu"
     width = 512
     height = 512
     steps = 8
-    cfg_scale = 1.0
     method = "euler"
     scheduler = "discrete"
 }
@@ -115,10 +106,8 @@ fn main() {
     vae = load_vae(vae_path, family = "anima", params_backend = "cpu")
     base = tensor::zeros(latent_shape(vae, width = width, height = height))
     positive = encode_prompt(text, prompt, width = width, height = height)
-    negative = encode_prompt(text, negative_prompt, width = width, height = height)
     pos = predictor(model, positive)
-    neg = predictor(model, negative)
-    guided = cfg(pos, neg, scale = cfg_scale)
+    guided = pos
     sigmas = make_sigmas(guided, latent = base, steps = steps, scheduler = scheduler)
     rng = make_rng(rng_type, seed = seed)
     start = add_noise(guided, base, tensor::randn_like(base, rng = rng), sigma = sigmas[0])
@@ -137,14 +126,12 @@ var {
     input_image_path = "input.png"
     output_path = "generated/neiro_edit_%05d.png"
     prompt = "anime illustration, preserve the character identity and composition"
-    negative_prompt = "worst quality, blurry, bad anatomy, text, watermark"
     seed = 42
     rng_type = "cpu"
     steps = 8
     strength = 0.55
     width = 512
     height = 512
-    cfg_scale = 1.0
     method = "euler"
     scheduler = "discrete"
 }
@@ -163,10 +150,8 @@ fn main() {
     encode_rng = make_rng(rng_type, seed = seed)
     base = vae_to_dit_latents(vae, vae_encode(vae, pixels, rng = encode_rng))
     positive = encode_prompt(text, prompt, width = width, height = height)
-    negative = encode_prompt(text, negative_prompt, width = width, height = height)
     pos = predictor(model, positive)
-    neg = predictor(model, negative)
-    guided = cfg(pos, neg, scale = cfg_scale)
+    guided = pos
     full_sigmas = make_sigmas(guided, latent = base, steps = steps, scheduler = scheduler)
     sigmas = slice_sigmas_by_strength(full_sigmas, strength)
     rng = make_rng(rng_type, seed = seed)
@@ -187,14 +172,12 @@ var {
     mask_image_path = "mask.png"
     output_path = "generated/neiro_masked_edit_%05d.png"
     prompt = "anime illustration, preserve the character identity, face and unmasked details"
-    negative_prompt = "worst quality, blurry, bad anatomy, text, watermark"
     seed = 42
     rng_type = "cpu"
     steps = 8
     strength = 0.72
     width = 512
     height = 512
-    cfg_scale = 1.0
     method = "euler"
     scheduler = "discrete"
 }
@@ -218,10 +201,8 @@ fn main() {
     encode_rng = make_rng(rng_type, seed = seed)
     base = vae_to_dit_latents(vae, vae_encode(vae, pixels, rng = encode_rng))
     positive = encode_prompt(text, prompt, width = width, height = height)
-    negative = encode_prompt(text, negative_prompt, width = width, height = height)
     pos = predictor(model, positive)
-    neg = predictor(model, negative)
-    guided = cfg(pos, neg, scale = cfg_scale)
+    guided = pos
     full_sigmas = make_sigmas(guided, latent = base, steps = steps, scheduler = scheduler)
     sigmas = slice_sigmas_by_strength(full_sigmas, strength)
     rng = make_rng(rng_type, seed = seed)
@@ -384,13 +365,11 @@ class ImageEngine:
         mask_image: str | Path | None = None,
         strength: float = 0.55,
         steps: int = IMAGE_STEPS,
-        negative_prompt: str = DEFAULT_NEGATIVE_PROMPT,
         progress: Progress | None = None,
         width: int = 512,
         height: int = 512,
     ) -> Path:
         prompt = _validate_prompt(prompt)
-        negative_prompt = negative_prompt.strip()
         if mask_image is not None and source_image is None:
             raise ValueError("Для кистевой маски сначала выбери исходное изображение.")
         if not 0.05 <= float(strength) <= 1.0:
@@ -450,9 +429,7 @@ class ImageEngine:
                 "--dgl-arg", f"vae_path={self.vae_path.as_posix()}",
                 "--dgl-arg", f"output_path={output_pattern}",
                 "--dgl-arg", f"prompt={prompt}",
-                "--dgl-arg", f"negative_prompt={negative_prompt}",
                 "--dgl-arg", f"steps={effective_steps}",
-                "--dgl-arg", f"cfg_scale={IMAGE_CFG_SCALE}",
                 "--dgl-arg", f"seed={int(time.time_ns() % 2147483647)}",
                 "--dgl-arg", "method=euler",
                 "--dgl-arg", "scheduler=discrete",
