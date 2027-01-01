@@ -61,6 +61,7 @@ def main() -> None:
     shutil.rmtree(MODELS / "dreamshaper-8", ignore_errors=True)
     shutil.rmtree(MODELS / "meinamix-meina-v11", ignore_errors=True)
     shutil.rmtree(MODELS / "loras", ignore_errors=True)
+    (MODELS / "checkpoints" / "DreamShaper_8_pruned.safetensors").unlink(missing_ok=True)
     image_checkpoint = MODELS / "checkpoints" / SD_MODEL_FILENAME
     image_checkpoint.parent.mkdir(parents=True, exist_ok=True)
     if not image_checkpoint.is_file():
