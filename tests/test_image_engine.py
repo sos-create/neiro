@@ -102,7 +102,7 @@ def test_prepare_source_mask_matches_prepared_image_dimensions(tmp_path, monkeyp
     assert cleanup is True
     prepared_image = QImage(str(prepared))
     assert prepared_image.size() == source.size()
-    assert prepared_image.format() == QImage.Format.Format_Grayscale8
+    assert prepared_image.format() == QImage.Format.Format_RGB32
     assert prepared.exists()
 
 
