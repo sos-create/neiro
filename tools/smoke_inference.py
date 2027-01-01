@@ -158,7 +158,8 @@ def main() -> None:
                 raise RuntimeError(f"Opus-MT introduced an unintended age tag: {translation}")
             translated = preserve_russian_image_intent(russian_request, translation).casefold()
             if not all(token in translated for token in ("adult", "nude", "no clothes")):
-                raise RuntimeError(f"Russian intent adapter lost the request: {translated}")            print(f"[text] inference and Russian intent adapter OK: {reply[:60]}")
+                raise RuntimeError(f"Russian intent adapter lost the request: {translated}")
+            print(f"[text] inference and Russian intent adapter OK: {reply[:60]}")
         finally:
             llm.stop()
         if llm.process is not None:
