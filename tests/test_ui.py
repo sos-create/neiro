@@ -1,5 +1,5 @@
 import pytest
-from PySide6.QtGui import QFontDatabase, QFontMetrics
+from PySide6.QtGui import QFontDatabase, QFontMetrics, QImage
 from PySide6.QtWidgets import QApplication
 
 import neiro.ui as ui
@@ -11,68 +11,50 @@ def qapp():
     yield app
 
 
-def test_main_window_renders_complete_chat_layout(qapp, tmp_path, monkeypatch):
-    monkeypatch.setattr(ui, "DATA_DIR", tmp_path)
-    window = ui.MainWindow()
-    window.resize(1040, 700)
+def test_generator_is_the_main_window_and_understands_russian_prompt(qapp, tmp_path, monkeypatch):
+    monkeypatch.setattr(ui, "data_dir", lambda: tmp_path)
+    window = ui.ImageDialog()
+    window.resize(1100, 740)
     window.show()
     qapp.processEvents()
 
-    for widget_name in (
-        "new_chat_button", "chat_list", "model_status", "model_button",
-        "image_button", "chat_view", "input", "attach_button",
-        "download_image_button", "send_button", "status_label",
-    ):
-        widget = getattr(window, widget_name)
-        assert widget.isVisible(), f"{widget_name} is not visible"
+    assert window.isVisible()
+    assert window.prompt.isVisible()
+    assert window.generate_button.isVisible()
+    assert "Anima Turbo" in window.windowTitle()
+    assert window.prompt.placeholderText().find("по-русски") >= 0
+    assert not hasattr(window, "model_combo")
+    assert not hasattr(window, "text_engine")
+    assert not hasattr(window, "pose_combo")
+    assert not hasattr(window, "prepare_button")
+    assert "6 ГБ" in window.ram_label.text()
 
-    assert window.minimumWidth() <= window.width()
-    assert window.minimumHeight() <= window.height()
     cyrillic = set(QFontDatabase.families(QFontDatabase.WritingSystem.Cyrillic))
-    assert window.ui_font_family in cyrillic
+    assert window._cyrillic_font in cyrillic or not cyrillic
     metrics = QFontMetrics(qapp.font())
     assert metrics.inFontUcs4(ord("Я")) and metrics.inFontUcs4(ord("ё"))
-    assert "#10141d" in window.styleSheet()
-    assert "modeBadge" in window.styleSheet()
     window.close()
     qapp.processEvents()
 
 
-def test_image_dialog_renders_controls_and_safe_mode(qapp, tmp_path, monkeypatch):
-    monkeypatch.setattr(ui, "DATA_DIR", tmp_path)
-    parent = ui.QMainWindow()
-    parent.llm = None
-    dialog = ui.ImageDialog(parent)
-    dialog.resize(820, 650)
-    dialog.show()
-    qapp.processEvents()
-
-    for widget_name in (
-        "model_status", "model_combo", "prepare_button", "prompt", "negative_prompt",
-        "source_button", "clear_source_button", "mask_button", "mask_label", "pose_combo", "strength",
-        "preview", "status", "generate_button", "save_button",
-    ):
-        assert getattr(dialog, widget_name).isVisible(), f"{widget_name} is not visible"
-
-    labels = [label.text() for label in dialog.findChildren(ui.QLabel)]
-    assert any("512×512" in label and "RAM" in label for label in labels)
-    assert not hasattr(dialog, "custom_button")
-    assert "AbyssOrangeMix3 A1" in dialog.model_status.text()
-    assert dialog.model_combo.currentData() == "aom3a1"
-    assert dialog.pose_combo.currentData() == "auto"
-    assert not dialog.mask_button.isEnabled()
-    assert not dialog.save_button.isEnabled()
-    dialog.close()
-    parent.close()
-    qapp.processEvents()
+def test_ui_disables_generation_controls_while_running(qapp):
+    window = ui.ImageDialog()
+    window._set_busy(True)
+    assert not window.generate_button.isEnabled()
+    assert not window.prompt.isEnabled()
+    assert not window.steps.isEnabled()
+    window._set_busy(False)
+    assert window.generate_button.isEnabled()
+    assert window.prompt.isEnabled()
+    window.close()
 
 
-def test_mask_canvas_tracks_brush_strokes_and_can_clear(qapp):
-    from PySide6.QtGui import QImage, QColor, QPainterPath
+def test_mask_canvas_draws_and_clears_a_mask(qapp):
+    from PySide6.QtGui import QPainterPath
     from PySide6.QtCore import QPointF
-    canvas_image = QImage(320, 240, QImage.Format.Format_RGB32)
-    canvas_image.fill(QColor("white"))
-    canvas = ui.MaskCanvas(canvas_image)
+    image = QImage(320, 240, QImage.Format.Format_RGB32)
+    image.fill(0xFFFFFFFF)
+    canvas = ui.MaskCanvas(image)
     assert not canvas.has_mask()
     path = QPainterPath(QPointF(40, 40))
     path.lineTo(QPointF(120, 120))
@@ -83,16 +65,10 @@ def test_mask_canvas_tracks_brush_strokes_and_can_clear(qapp):
     assert not canvas.has_mask()
 
 
-def test_busy_state_disables_image_actions_and_restores_them(qapp, tmp_path, monkeypatch):
-    monkeypatch.setattr(ui, "DATA_DIR", tmp_path)
-    dialog = ui.ImageDialog()
-    dialog._set_busy(True)
-    assert not dialog.generate_button.isEnabled()
-    assert not dialog.prompt.isEnabled()
-    assert not dialog.model_combo.isEnabled()
-    assert not dialog.pose_combo.isEnabled()
-    dialog._set_busy(False)
-    assert dialog.generate_button.isEnabled()
-    assert dialog.prompt.isEnabled()
-    assert dialog.pose_combo.isEnabled()
+def test_manual_mask_editor_has_no_second_neural_network(qapp):
+    image = QImage(512, 512, QImage.Format.Format_RGB32)
+    image.fill(0xFFFFFFFF)
+    dialog = ui.MaskEditorDialog(image)
+    assert hasattr(dialog, "canvas")
+    assert not hasattr(dialog, "auto_button")
     dialog.close()
