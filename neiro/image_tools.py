@@ -236,7 +236,8 @@ _NSFW_TERMS = re.compile(
     r"(?:\bhentai\b|\bnsfw\b|\bexplicit\b|\bnude\b|\bnudity\b|"
     r"\bnaked\b|\btopless\b|\bsex(?:ual)?\b|хентай|ню\b|"
     r"эрот\w*|порн\w*|обнаж\w*|гол(?:ая|ый|ое|ые|ым|ую|ой)|"
-    r"раздеть|раздет\w*|раздева\w*|(?:снять|убрать|удалить)\s+(?:всю\s+)?одежд\w*|"
+    r"раздеть|раздет\w*|разден\w*|раздева\w*|"
+    r"(?:сним\w*|снят\w*|убер\w*|убр\w*|удал\w*)\s+(?:всю\s+)?одежд\w*|"
     r"remove\s+(?:all\s+)?(?:clothes|clothing)|undress\w*|strip\s+(?:off\s+)?clothes|"
     r"без\s+одежды|секс\w*)",
     re.IGNORECASE,
