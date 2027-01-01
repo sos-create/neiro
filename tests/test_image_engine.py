@@ -243,6 +243,7 @@ def test_image_generation_respects_requested_low_step_count(monkeypatch, tmp_pat
     monkeypatch.setattr(module, "require_available_memory", lambda *_args, **_kwargs: None)
     monkeypatch.setattr(module, "GENERATED_DIR", tmp_path / "generated")
     monkeypatch.setattr(module, "DATA_DIR", tmp_path / "data")
+    module.DATA_DIR.mkdir(parents=True)
 
     captured = {}
     def fake_run(args, **kwargs):
@@ -254,9 +255,6 @@ def test_image_generation_respects_requested_low_step_count(monkeypatch, tmp_pat
             args[i + 1] for i, item in enumerate(args[:-1])
             if item == "--dgl-arg" and args[i + 1].startswith("output_path=")
         )
-        import re
-        import os
-        from pathlib import Path
         pattern = output_arg.split("=", 1)[1]
         output = Path(pattern.replace("%05d", "00000"))
         output.parent.mkdir(parents=True, exist_ok=True)
