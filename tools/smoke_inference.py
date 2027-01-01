@@ -268,7 +268,7 @@ def main() -> None:
             raise RuntimeError(f"AOM3A1 output exceeds the 512px resource cap: {aom_width}x{aom_height}")
         print(f"[AOM3A1] inference OK: {aom_width}x{aom_height}, {len(aom_payload)} bytes")
 
-    print("Neiro text, Russian prompt translation, Hassaku, AOM3A1, SCHP clothing analysis, OpenPose maps, and masked img2img tests passed.")
+    print("Neiro text, Russian prompt translation, Hassaku, AOM3A1, SCHP clothing analysis, OpenPose maps, masked img2img, and ControlNet pose-edit tests passed.")
 
 
 if __name__ == "__main__":
