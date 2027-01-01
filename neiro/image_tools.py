@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import shutil
 import subprocess
 import time
@@ -77,15 +78,51 @@ IMAGE_PROMPT_TRANSLATION_SYSTEM_PROMPT = (
     "tags for anime diffusion checkpoints. Output ONLY positive prompt tags; no explanation. "
     "Preserve identity, face, hairstyle, pose, framing and background unless explicitly changed. "
     "Requested edits override source attributes: when the user asks to remove clothing, describe "
-    "the requested final state and NEVER retain the removed garment as a positive tag. For example, "
-    "Russian requests like 'раздень персонажа', 'убери одежду' or 'без одежды' must become tags "
-    "such as 'adult woman' or 'adult man', 'nude', 'completely nude' as appropriate, not clothing tags. "
-    "For clothing changes, include only the new requested clothing; do not invent garments. "
-    "Add 'masterpiece, best quality, anime illustration' where appropriate, and add 'nsfw' "
-    "only when requested. For a human or humanoid subject in sexual context, make the subject "
-    "unambiguously adult (21+); never sexualize minors or minor-coded characters. "
-    "Do not output negative tags."
+    "the requested final state, not the original outfit. For human or humanoid sexual contexts, "
+    "the character must be unambiguously adult (21+). Never sexualize minors or minor-coded characters. "
+    "Do not invent clothes or details that contradict the request. Do not output negative tags."
 )
+
+
+_FULL_NUDITY_REQUEST = re.compile(
+    r"(?:раздень\w*|раздет\w*|обнаж\w*|"
+    r"без\s+(?:всякой\s+)?одежд\w*|"
+    r"(?:убери|убрать|уберите|сними|снять|снимите)\s+(?:с\s+персонажа\s+)?"
+    r"(?:всю\s+)?одежд\w*|"
+    r"гол(?:ая|ый|ое|ую|ым|ыми|ых)\s+(?:женщин\w*|мужчин\w*|персонаж\w*)?|"
+    r"nude|naked|undress|without\s+clothes|no\s+clothes)",
+    re.IGNORECASE,
+)
+_NEGATED_NUDITY_REQUEST = re.compile(
+    r"(?:не|нельзя|не\s+надо|не\s+нужно)\s+"
+    r"(?:раздевать|раздеть|раздевай|обнажать|обнажить|"
+    r"убирать\s+одежду|убрать\s+одежду|снимать\s+одежду|снять\s+одежду)",
+    re.IGNORECASE,
+)
+_CLOTHING_TAGS = {
+    "clothes", "clothing", "dress", "shirt", "jacket", "coat", "pants",
+    "trousers", "skirt", "uniform", "bra", "underwear", "bikini",
+    "swimsuit", "lingerie", "blouse", "shorts", "hoodie", "sweater",
+}
+
+
+def preserve_russian_image_intent(source_prompt: str, translated_prompt: str) -> str:
+    """Restore critical Russian clothing-removal intent that a small translator may omit."""
+    tags = [
+        tag.strip()
+        for tag in re.split(r"[,;\\n]+", translated_prompt)
+        if tag.strip()
+    ]
+    normalized_source = source_prompt.casefold().replace("ё", "е")
+    if _NEGATED_NUDITY_REQUEST.search(normalized_source):
+        return ", ".join(dict.fromkeys(tags))
+    if _FULL_NUDITY_REQUEST.search(normalized_source):
+        tags = [
+            tag for tag in tags
+            if tag.casefold().strip() not in _CLOTHING_TAGS
+        ]
+        tags.extend(("adult", "nude", "no clothes"))
+    return ", ".join(dict.fromkeys(tags))
 
 TXT2IMG_DGL = r'''
 var {

@@ -19,6 +19,7 @@ from neiro.image_tools import (
     IMG2IMG_DGL,
     SD_MODEL_FILENAME,
     IMAGE_PROMPT_TRANSLATION_SYSTEM_PROMPT,
+    preserve_russian_image_intent,
     TXT2IMG_DGL,
 )
 from neiro.safety import memory_snapshot
@@ -76,12 +77,15 @@ def main() -> None:
                 ],
                 lambda message: print(f"[translation] {message}"),
             )
-            translated_lower = translation.casefold()
-            if "adult" not in translated_lower or not any(
-                word in translated_lower for word in ("nude", "naked", "no clothes", "without clothes")
-            ):
-                raise RuntimeError(f"Russian-to-anime-tag translation did not preserve the adult nude request: {translation}")
-            print(f"[translation] Russian NSFW intent preserved as English tags: {translation[:180]}")
+            normalized_prompt = preserve_russian_image_intent(
+                "Изобрази совершеннолетнюю женщину в аниме-стиле без одежды, в нейтральной позе.",
+                translation,
+            )
+            translated_lower = normalized_prompt.casefold()
+            if not all(word in translated_lower for word in ("adult", "nude", "no clothes")):
+                raise RuntimeError(f"Russian-to-anime-tag intent adapter lost the nude request: {normalized_prompt}")
+            print(f"[translation] Qwen3: {translation[:120]}")
+            print(f"[translation] Final image prompt: {normalized_prompt[:180]}")
         finally:
             llm.stop()
         if llm.process is not None:

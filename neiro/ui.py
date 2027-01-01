@@ -20,7 +20,11 @@ from PySide6.QtWidgets import (
 
 from .engines import LocalLLM
 from .attachments import download_image_from_url
-from .image_tools import ImageEngine, IMAGE_PROMPT_TRANSLATION_SYSTEM_PROMPT
+from .image_tools import (
+    ImageEngine,
+    IMAGE_PROMPT_TRANSLATION_SYSTEM_PROMPT,
+    preserve_russian_image_intent,
+)
 from .paths import ATTACHMENTS_DIR, DATA_DIR, GENERATED_DIR
 from .storage import ChatStore
 from .web_search import search_web
@@ -262,7 +266,8 @@ class ImageDialog(QDialog):
                     ).strip()
                     if not translated:
                         raise RuntimeError("Qwen3 вернула пустой перевод.")
-                    generation_prompt = translated
+                    generation_prompt = preserve_russian_image_intent(prompt, translated)
+                    report(f"Промпт подготовлен: {generation_prompt[:220]}")
                     report("Перевод готов; освобождаю RAM перед запуском генератора…")
                 finally:
                     self.text_engine.stop()

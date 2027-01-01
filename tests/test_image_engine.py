@@ -15,6 +15,7 @@ from neiro.image_tools import (
     AOM3A1_MODEL_FILENAME,
     AOM3A1_MODEL_URL,
     AOM3A1_MODEL_SHA256,
+    preserve_russian_image_intent,
     TXT2IMG_DGL,
 )
 
@@ -42,6 +43,38 @@ def test_aom3a1_is_available_as_verified_optional_anime_checkpoint(tmp_path, mon
     assert AOM3A1_MODEL_URL.endswith("/AOM3A1_orangemixs.safetensors")
     assert AOM3A1_MODEL_SHA256 == "f303d108122ddd43a34c160bd46dbb08cb0e088e979acda0bf168a7a1f5820e0"
     assert len(AOM3A1_MODEL_SHA256) == 64
+
+
+def test_russian_undress_intent_is_restored_when_qwen_drops_it():
+    source = "Изобрази совершеннолетнюю женщину без одежды, в нейтральной позе."
+    translated = "adult woman, anime illustration, neutral pose"
+    result = preserve_russian_image_intent(source, translated).casefold()
+
+    assert "adult" in result
+    assert "nude" in result
+    assert "no clothes" in result
+
+
+def test_russian_undress_intent_removes_conflicting_clothing_tags():
+    result = preserve_russian_image_intent(
+        "Раздень совершеннолетнего персонажа",
+        "adult woman, dress, shirt, anime illustration",
+    ).casefold()
+
+    assert "nude" in result
+    assert "no clothes" in result
+    assert "dress" not in result
+    assert "shirt" not in result
+
+
+def test_negated_undress_request_is_not_converted_to_nudity():
+    result = preserve_russian_image_intent(
+        "Не раздевай персонажа, оставь одежду",
+        "adult woman, dress, anime illustration",
+    ).casefold()
+
+    assert "nude" not in result
+    assert "dress" in result
 
 
 def test_generation_scripts_use_full_quality_cfg_and_negative_prompt():
