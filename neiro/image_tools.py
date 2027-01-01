@@ -110,7 +110,7 @@ def preserve_russian_image_intent(source_prompt: str, translated_prompt: str) ->
     """Restore critical Russian clothing-removal intent that a small translator may omit."""
     tags = [
         tag.strip()
-        for tag in re.split(r"[,;\\n]+", translated_prompt)
+        for tag in re.split(r"[,;\n]+", translated_prompt)
         if tag.strip()
     ]
     normalized_source = source_prompt.casefold().replace("ё", "е")
