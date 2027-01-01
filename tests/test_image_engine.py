@@ -27,6 +27,7 @@ def test_only_one_native_anima_pipeline_is_configured():
     assert "load_vae(vae_path, family = \"anima\"" in ANIMA_TXT2IMG_DGL
     assert "translate" not in ANIMA_TXT2IMG_DGL.casefold()
     assert IMAGE_STEPS == 8
+    assert image_tools.IMAGE_MIN_FREE_RAM_GIB == 2.0
     assert IMAGE_MANAGED_WEIGHT_RAM_GIB < IMAGE_PROCESS_RAM_LIMIT_GIB <= 6.0
 
 
