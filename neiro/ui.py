@@ -20,7 +20,7 @@ from PySide6.QtWidgets import (
 
 from .engines import LocalLLM
 from .attachments import download_image_from_url
-from .image_tools import ImageEngine
+from .image_tools import ImageEngine, IMAGE_PROMPT_TRANSLATION_SYSTEM_PROMPT
 from .paths import ATTACHMENTS_DIR, DATA_DIR, GENERATED_DIR
 from .storage import ChatStore
 from .web_search import search_web
@@ -226,12 +226,13 @@ class ImageDialog(QDialog):
         source_image = self.source_image
         strength = self.strength.value() / 100
         major_edit = bool(source_image and re.search(
-            r"(раздеть|обнаж|снять\s+одеж|убрать\s+одеж|без\s+одеж|nude|naked|undress|remove\s+(the\s+)?clothes?)",
+            r"(раздень\\w*|раздеть|раздет\\w*|обнаж\\w*|"
+            r"(?:убери|убрать|уберите|сними|снять|снимите)\\s+(?:всю\\s+)?"
+            r"(?:одежд\\w*|плать\\w*|куртк\\w*|рубашк\\w*|брюк\\w*)|"
+            r"без\\s+одежд\\w*|nude|naked|undress|remove\\s+(the\\s+)?clothes?)",
             prompt,
             flags=re.IGNORECASE,
         ))
-        if major_edit:
-            strength = max(strength, 0.82)
         self._set_busy(True)
         self.save_button.setEnabled(False)
 
@@ -248,16 +249,7 @@ class ImageDialog(QDialog):
                             {
                                 "role": "system",
                                 "content": (
-                                    "Convert Russian image requests into concise, comma-separated English Danbooru-style "
-                                    "tags for anime diffusion checkpoints. Output ONLY positive prompt tags; no explanation. "
-                                    "Preserve identity, face, hairstyle, pose, framing and background unless explicitly changed. "
-                                    "Requested edits override source attributes: when the user asks to remove clothing, describe "
-                                    "the requested final state and NEVER retain the removed garment as a positive tag. "
-                                    "For clothing changes, include only the new requested clothing; do not invent garments. "
-                                    "Add 'masterpiece, best quality, anime illustration' where appropriate, and add 'nsfw' "
-                                    "only when requested. For a human or humanoid subject in sexual context, make the subject "
-                                    "unambiguously adult (21+); never sexualize minors or minor-coded characters. "
-                                    "Do not output negative tags."
+                                    IMAGE_PROMPT_TRANSLATION_SYSTEM_PROMPT
                                 ),
                             },
                             {"role": "user", "content": prompt},

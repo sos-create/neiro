@@ -18,6 +18,7 @@ from neiro.image_tools import (
     ImageEngine,
     IMG2IMG_DGL,
     SD_MODEL_FILENAME,
+    IMAGE_PROMPT_TRANSLATION_SYSTEM_PROMPT,
     TXT2IMG_DGL,
 )
 from neiro.safety import memory_snapshot
@@ -44,6 +45,7 @@ def main() -> None:
         image_module.DATA_DIR = engines_module.DATA_DIR
         image_module.GENERATED_DIR = work / "generated"
         image_module.GENERATED_DIR.mkdir(parents=True, exist_ok=True)
+        image_module.MODELS_DIR = work / "user-models"
 
         # First test the text model and shut it down before image inference.
         text_model = MODELS / MODEL_FILENAME
@@ -67,12 +69,25 @@ def main() -> None:
             if not reply.strip():
                 raise RuntimeError("Qwen3 returned an empty response")
             print(f"[text] inference OK: {reply[:120]}")
+            translation = llm.chat(
+                [
+                    {"role": "system", "content": IMAGE_PROMPT_TRANSLATION_SYSTEM_PROMPT},
+                    {"role": "user", "content": "Изобрази совершеннолетнюю женщину в аниме-стиле без одежды, в нейтральной позе."},
+                ],
+                lambda message: print(f"[translation] {message}"),
+            )
+            translated_lower = translation.casefold()
+            if "adult" not in translated_lower or not any(
+                word in translated_lower for word in ("nude", "naked", "no clothes", "without clothes")
+            ):
+                raise RuntimeError(f"Russian-to-anime-tag translation did not preserve the adult nude request: {translation}")
+            print(f"[translation] Russian NSFW intent preserved as English tags: {translation[:180]}")
         finally:
             llm.stop()
         if llm.process is not None:
             raise RuntimeError("llama-server did not stop after the text smoke test")
 
-        # Then test the one bundled DreamShaper checkpoint in isolation.
+        # First test the bundled Hassaku checkpoint in isolation.
         image_engine = ImageEngine()
         image_engine.model_path = MODELS / "checkpoints" / SD_MODEL_FILENAME
         image_engine.runtime_dir = RUNTIME / "stable-diffusion"
@@ -129,7 +144,26 @@ def main() -> None:
             raise RuntimeError(f"Edited image exceeds the 512px resource cap: {edit_width}x{edit_height}")
         print(f"[edit] inference OK: {edit_width}x{edit_height}, {len(edited_payload)} bytes")
 
-    print("Neiro text, image generation and image editing integration tests passed.")
+        # Download and run the second selectable checkpoint. Verify the actual
+        # weights and CPU inference, not just its UI metadata.
+        image_engine.select_model("aom3a1")
+        if not image_engine._model_is_ready():
+            image_engine.download_model(lambda message: print(f"[AOM3A1 download] {message}"))
+        aom_image = image_engine.generate(
+            "masterpiece, best quality, anime illustration, 1girl, adult woman, nude, "
+            "nsfw, full body, standing, neutral pose, simple background",
+            steps=25,
+            progress=lambda message: print(f"[AOM3A1] {message}"),
+        )
+        aom_payload = aom_image.read_bytes()
+        if len(aom_payload) < 24 or aom_payload[:8] != b"\\x89PNG\\r\\n\\x1a\\n":
+            raise RuntimeError("AOM3A1 did not produce a valid PNG")
+        aom_width, aom_height = struct.unpack(">II", aom_payload[16:24])
+        if max(aom_width, aom_height) > 512:
+            raise RuntimeError(f"AOM3A1 output exceeds the 512px resource cap: {aom_width}x{aom_height}")
+        print(f"[AOM3A1] inference OK: {aom_width}x{aom_height}, {len(aom_payload)} bytes")
+
+    print("Neiro text, Russian NSFW prompt translation, Hassaku, AOM3A1, and image editing integration tests passed.")
 
 
 if __name__ == "__main__":

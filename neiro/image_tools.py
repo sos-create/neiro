@@ -72,6 +72,21 @@ DEFAULT_NEGATIVE_PROMPT = (
     "text, watermark, signature"
 )
 
+IMAGE_PROMPT_TRANSLATION_SYSTEM_PROMPT = (
+    "Convert Russian image requests into concise, comma-separated English Danbooru-style "
+    "tags for anime diffusion checkpoints. Output ONLY positive prompt tags; no explanation. "
+    "Preserve identity, face, hairstyle, pose, framing and background unless explicitly changed. "
+    "Requested edits override source attributes: when the user asks to remove clothing, describe "
+    "the requested final state and NEVER retain the removed garment as a positive tag. For example, "
+    "Russian requests like 'раздень персонажа', 'убери одежду' or 'без одежды' must become tags "
+    "such as 'adult woman' or 'adult man', 'nude', 'completely nude' as appropriate, not clothing tags. "
+    "For clothing changes, include only the new requested clothing; do not invent garments. "
+    "Add 'masterpiece, best quality, anime illustration' where appropriate, and add 'nsfw' "
+    "only when requested. For a human or humanoid subject in sexual context, make the subject "
+    "unambiguously adult (21+); never sexualize minors or minor-coded characters. "
+    "Do not output negative tags."
+)
+
 TXT2IMG_DGL = r'''
 var {
     model_path = "hassakuV1_2.safetensors"
