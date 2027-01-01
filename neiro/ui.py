@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import shutil
 import traceback
 from pathlib import Path
@@ -7,7 +8,7 @@ from uuid import uuid4
 
 from PySide6.QtCore import QThread, Signal, Qt, QPointF, QRectF
 from PySide6.QtGui import (
-    QFont, QFontDatabase, QPixmap, QImage, QPainter, QPainterPath, QPen, QColor,
+    QFont, QFontDatabase, QFontMetrics, QPixmap, QImage, QPainter, QPainterPath, QPen, QColor,
 )
 from PySide6.QtWidgets import (
     QApplication, QDialog, QFileDialog, QHBoxLayout, QLabel, QMessageBox,
@@ -231,6 +232,7 @@ class ImageDialog(QDialog):
         self.mask_image_path: Path | None = None
         self.generated_path: Path | None = None
         self.worker: Worker | None = None
+        self._registered_font_ids: list[int] = []
         self._cyrillic_font = self._find_cyrillic_font()
         QApplication.instance().setFont(QFont(self._cyrillic_font, 10))
 
@@ -391,13 +393,43 @@ class ImageDialog(QDialog):
         if initial_image:
             self._show_source_preview(initial_image)
 
+    def _font_has_cyrillic(self, family: str) -> bool:
+        metrics = QFontMetrics(QFont(family, 10))
+        return all(
+            metrics.inFontUcs4(ord(character))
+            for character in ("A", "a", "Я", "я", "Ё", "ё")
+        )
+
     def _find_cyrillic_font(self) -> str:
-        families = QFontDatabase.families(QFontDatabase.WritingSystem.Cyrillic)
-        for name in ("Segoe UI", "Arial", "Tahoma", "Microsoft Sans Serif"):
-            for family in families:
-                if family.casefold() == name.casefold():
+        # Windows runners and some stripped-down installations may not register
+        # their system fonts with Qt automatically. Load a known Windows font
+        # explicitly before falling back to the fonts already registered.
+        font_dir = Path(os.environ.get("WINDIR", r"C:\Windows")) / "Fonts"
+        for filename in ("segoeui.ttf", "arial.ttf", "tahoma.ttf", "micross.ttf"):
+            font_path = font_dir / filename
+            if not font_path.is_file():
+                continue
+            font_id = QFontDatabase.addApplicationFont(str(font_path))
+            if font_id < 0:
+                continue
+            for family in QFontDatabase.applicationFontFamilies(font_id):
+                if self._font_has_cyrillic(family):
+                    self._registered_font_ids.append(font_id)
                     return family
-        return families[0] if families else "Segoe UI"
+
+        families = QFontDatabase.families()
+        preferred = ("Segoe UI", "Arial", "Tahoma", "Microsoft Sans Serif")
+        for name in preferred:
+            for family in families:
+                if family.casefold() == name.casefold() and self._font_has_cyrillic(family):
+                    return family
+        for family in families:
+            if self._font_has_cyrillic(family):
+                return family
+
+        # Do not silently select an unverified arbitrary family. Windows 10/11
+        # normally reaches the explicitly loaded Segoe UI fallback above.
+        return QApplication.font().family() or "Segoe UI"
 
     def _source_label(self) -> str:
         return f"Исходник: {Path(self.source_image).name}" if self.source_image else "Исходное изображение не выбрано"
