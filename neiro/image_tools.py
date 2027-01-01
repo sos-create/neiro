@@ -477,7 +477,11 @@ class ImageEngine:
             if bundled_runtime.exists() and any(bundled_runtime.rglob("sd-cli.exe"))
             else RUNTIME_DIR / "stable-diffusion"
         )
-        self.controlnet_path = MODELS_DIR / "controlnet" / CONTROLNET_MODEL_FILENAME
+        bundled_controlnet = BUNDLED_MODELS_DIR / "controlnet" / CONTROLNET_MODEL_FILENAME
+        self.controlnet_path = (
+            bundled_controlnet if bundled_controlnet.is_file()
+            else MODELS_DIR / "controlnet" / CONTROLNET_MODEL_FILENAME
+        )
 
     @property
     def model_info(self) -> dict[str, str]:
