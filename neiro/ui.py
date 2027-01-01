@@ -60,8 +60,7 @@ class ImageDialog(QDialog):
 
         root = QVBoxLayout(self)
         intro = QLabel(
-            "Одна локальная модель DreamShaper 8 для фотореализма, рисунков и аниме; поддерживает и изображения 18+ "
-            "с вымышленными взрослыми персонажами. В приложении нет отдельного фильтра готовых картинок. "
+            "Одна локальная модель Hassaku v1.2 для аниме-иллюстраций. Qwen3 переводит русские описания в подробные английские промпты. "
             "Качество важнее скорости: до 512×512 и 25 шагов на CPU; перед запуском проверяется RAM."
         )
         intro.setWordWrap(True)
@@ -73,11 +72,11 @@ class ImageDialog(QDialog):
         root.addWidget(self.model_status)
 
         model_row = QHBoxLayout()
-        self.prepare_button = QPushButton("Скачать DreamShaper 8 (~2,13 ГБ)")
+        self.prepare_button = QPushButton("Скачать Hassaku v1.2 (~2,0 ГБ)")
         self.prepare_button.clicked.connect(self.prepare_generator)
         model_row.addWidget(self.prepare_button)
         if self.engine._model_is_ready() and self.engine._find_cli():
-            self.prepare_button.setText("DreamShaper 8 уже установлена")
+            self.prepare_button.setText("Hassaku v1.2 уже установлена")
             self.prepare_button.setEnabled(False)
         root.addLayout(model_row)
 
@@ -123,9 +122,9 @@ class ImageDialog(QDialog):
         self.preview.setObjectName("preview")
         root.addWidget(self.preview, 1)
 
-        self.status = QLabel("DreamShaper 8 и CPU-движок уже установлены."
+        self.status = QLabel("Hassaku v1.2 и CPU-движок уже установлены."
                              if self.engine._model_is_ready() and self.engine._find_cli()
-                             else "DreamShaper 8 загрузится после нажатия кнопки подготовки.")
+                             else "Hassaku v1.2 загрузится после нажатия кнопки подготовки.")
         self.status.setWordWrap(True)
         self.status.setObjectName("muted")
         root.addWidget(self.status)
@@ -145,8 +144,8 @@ class ImageDialog(QDialog):
 
     def _model_state(self) -> str:
         if self.engine._model_is_ready():
-            return "DreamShaper 8 установлена — одна модель для реализма, иллюстраций и аниме."
-        return "DreamShaper 8 ещё не загружена (примерно 2,13 ГБ)."
+            return "Hassaku v1.2 установлена — одна модель для реализма, иллюстраций и аниме."
+        return "Hassaku v1.2 ещё не загружена (примерно 2,13 ГБ)."
 
     def _source_label(self) -> str:
         return f"Исходник: {Path(self.source_image).name}" if self.source_image else "Исходное изображение не выбрано"
@@ -169,7 +168,7 @@ class ImageDialog(QDialog):
     def prepare_generator(self):
         answer = QMessageBox.question(
             self, "Скачать модель изображений?",
-            "Будут скачаны CPU-движок и одна модель DreamShaper 8 (~2,13 ГБ). "
+            "Будут скачаны CPU-движок и одна модель Hassaku v1.2 (~2,0 ГБ). "
             "Генерация выполняется локально на CPU; на N150 один результат может занимать 10–15 минут или дольше. Продолжить?",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
         )
@@ -190,7 +189,7 @@ class ImageDialog(QDialog):
     def _prepared(self, _result):
         self._set_busy(False)
         self.model_status.setText(self._model_state())
-        self.prepare_button.setText("DreamShaper 8 готова")
+        self.prepare_button.setText("Hassaku v1.2 готова")
         self.prepare_button.setEnabled(False)
         self.status.setText("Единственная графическая модель подготовлена. Теперь можно работать офлайн.")
 
@@ -216,7 +215,7 @@ class ImageDialog(QDialog):
             has_cyrillic = any("\u0400" <= char <= "\u04ff" for char in prompt)
             if self.text_engine and has_cyrillic:
                 try:
-                    report("Перевожу описание на английский для более точного понимания графической моделью…")
+                    report("Qwen3 переводит русский запрос в подробный anime-промпт…")
                     translated = self.text_engine.chat(
                         [
                             {
@@ -281,7 +280,7 @@ class ImageDialog(QDialog):
         ):
             widget.setEnabled(not busy)
         if not busy and self.engine._model_is_ready() and self.engine._find_cli():
-            self.prepare_button.setText("DreamShaper 8 уже установлена")
+            self.prepare_button.setText("Hassaku v1.2 уже установлена")
             self.prepare_button.setEnabled(False)
 
     def save_image(self):
