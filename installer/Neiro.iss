@@ -1,5 +1,5 @@
 #define MyAppName "Neiro"
-#define MyAppVersion "1.1.0"
+#define MyAppVersion "1.2.0"
 #define MyAppPublisher "Neiro"
 #define MyAppExeName "Neiro.exe"
 
@@ -31,11 +31,9 @@ Name: "russian"; MessagesFile: "compiler:Languages\Russian.isl"
 Name: "desktopicon"; Description: "Создать ярлык на рабочем столе"; GroupDescription: "Дополнительные ярлыки:"; Flags: unchecked
 
 [InstallDelete]
-; Remove the obsolete image-model payloads when upgrading from previous builds.
-Type: filesandordirs; Name: "{app}\models\sd15-uncensored-photoreal"
-Type: filesandordirs; Name: "{app}\models\meinamix-meina-v11"
-Type: filesandordirs; Name: "{app}\models\loras"
-Type: files; Name: "{app}\models\checkpoints\DreamShaper_8_pruned.safetensors"
+; Replace the obsolete model/runtime bundle during upgrade. Preserve Neiro-Data.
+Type: filesandordirs; Name: "{app}\models"
+Type: filesandordirs; Name: "{app}\runtime"
 
 [Files]
 Source: "..\dist\Neiro.exe"; DestDir: "{app}"; Flags: ignoreversion
