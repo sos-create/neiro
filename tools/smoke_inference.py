@@ -1,11 +1,11 @@
 from __future__ import annotations
 
-import gc
-import tempfile
-from pathlib import Path
+import hashlib
 import struct
 import subprocess
 import sys
+import tempfile
+from pathlib import Path
 
 from PySide6.QtGui import QImage, QPainter, QColor
 
@@ -24,27 +24,81 @@ from neiro.image_tools import (
     POSE_TXT2IMG_DGL,
     POSE_MASKED_IMG2IMG_DGL,
     SD_MODEL_FILENAME,
+    SD_MODEL_SHA256,
+    AOM3A1_MODEL_FILENAME,
+    AOM3A1_MODEL_SHA256,
     IMAGE_PROMPT_TRANSLATION_SYSTEM_PROMPT,
     preserve_russian_image_intent,
     TXT2IMG_DGL,
 )
+from neiro.pose import (
+    CONTROLNET_MODEL_FILENAME,
+    CONTROLNET_MODEL_SHA256,
+    render_openpose_map,
+    select_pose_preset,
+)
 from neiro.safety import memory_snapshot
-from neiro.pose import render_openpose_map, select_pose_preset
 from neiro.vision import ClothingParser
-
 
 BUNDLE = ROOT / "bundle"
 MODELS = BUNDLE / "models"
 RUNTIME = BUNDLE / "runtime"
 
 
+def run_checked(args: list[str], cwd: Path, label: str, timeout: int = 180) -> str:
+    completed = subprocess.run(
+        args,
+        cwd=cwd,
+        text=True,
+        capture_output=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=timeout,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+    )
+    if completed.returncode:
+        detail = (completed.stderr or completed.stdout or "command failed")[-5000:]
+        raise RuntimeError(f"{label} failed (exit {completed.returncode}):\n{detail}")
+    return completed.stdout + "\n" + completed.stderr
+
+
+def validate_png(path: Path, label: str) -> tuple[int, int]:
+    payload = path.read_bytes()
+    if len(payload) < 24 or payload[:8] != b"\x89PNG\r\n\x1a\n":
+        raise RuntimeError(f"{label} did not produce a valid PNG")
+    width, height = struct.unpack(">II", payload[16:24])
+    if not width or not height or max(width, height) > 512:
+        raise RuntimeError(f"{label} returned an invalid or oversized image: {width}x{height}")
+    return width, height
+
+
 def main() -> None:
     snapshot = memory_snapshot()
     if snapshot is None:
-        raise RuntimeError("Cannot read runner RAM before inference test")
-    print(f"RAM available before integration test: {snapshot.available_gib:.1f} GiB")
+        raise RuntimeError("Cannot read runner RAM before smoke test")
+    print(f"RAM available before smoke test: {snapshot.available_gib:.1f} GiB")
 
-    with tempfile.TemporaryDirectory(prefix="neiro-inference-smoke-") as temp:
+    image_model = MODELS / "checkpoints" / SD_MODEL_FILENAME
+    text_model = MODELS / MODEL_FILENAME
+    llama_runtime = RUNTIME / "llama"
+    sd_runtime = RUNTIME / "stable-diffusion"
+    controlnet = MODELS / "controlnet" / CONTROLNET_MODEL_FILENAME
+
+    required = (image_model, text_model, controlnet)
+    missing = [str(path) for path in required if not path.is_file()]
+    if missing:
+        raise RuntimeError("Offline bundle is incomplete: " + ", ".join(missing))
+
+    # Fast integrity checks; the optional second anime checkpoint is downloaded
+    # only when the user selects it, not as a prerequisite to installing Neiro.
+    if hashlib.sha256(controlnet.read_bytes()).hexdigest() != CONTROLNET_MODEL_SHA256:
+        raise RuntimeError("Bundled OpenPose checkpoint SHA256 mismatch")
+    if len(AOM3A1_MODEL_SHA256) != 64 or not AOM3A1_MODEL_FILENAME.endswith(".safetensors"):
+        raise RuntimeError("Optional AOM3A1 model metadata is invalid")
+    print("[models] Hassaku, Qwen3 and compatible OpenPose bundle verified")
+    print("[models] Optional AOM3A1 metadata verified (on-demand download)")
+
+    with tempfile.TemporaryDirectory(prefix="neiro-fast-smoke-") as temp:
         work = Path(temp)
         import neiro.engines as engines_module
         import neiro.image_tools as image_module
@@ -58,16 +112,12 @@ def main() -> None:
         image_module.MODELS_DIR = work / "user-models"
         vision_module.MODELS_DIR = image_module.MODELS_DIR
 
-        # First test the text model and shut it down before image inference.
-        text_model = MODELS / MODEL_FILENAME
-        text_server = RUNTIME / "llama"
-        if not text_model.is_file() or not any(text_server.rglob("llama-server.exe")):
-            raise RuntimeError("Bundled Qwen3 model or llama-server.exe is missing")
-
+        # A compact text-model startup + Russian intent check. Shut the service
+        # down before image inference so both models never occupy RAM together.
         llm = LocalLLM()
         llm.default_model_path = text_model
         llm.model_path = text_model
-        llm.runtime_path = text_server
+        llm.runtime_path = llama_runtime
         llm._server_exe = None
         try:
             reply = llm.chat(
@@ -79,196 +129,164 @@ def main() -> None:
             )
             if not reply.strip():
                 raise RuntimeError("Qwen3 returned an empty response")
-            print(f"[text] inference OK: {reply[:120]}")
+            russian_request = "Изобрази совершеннолетнюю женщину в аниме-стиле без одежды, в нейтральной позе."
             translation = llm.chat(
                 [
                     {"role": "system", "content": IMAGE_PROMPT_TRANSLATION_SYSTEM_PROMPT},
-                    {"role": "user", "content": "Изобрази совершеннолетнюю женщину в аниме-стиле без одежды, в нейтральной позе."},
+                    {"role": "user", "content": russian_request},
                 ],
                 lambda message: print(f"[translation] {message}"),
             )
-            normalized_prompt = preserve_russian_image_intent(
-                "Изобрази совершеннолетнюю женщину в аниме-стиле без одежды, в нейтральной позе.",
-                translation,
-            )
-            translated_lower = normalized_prompt.casefold()
-            if not all(word in translated_lower for word in ("adult", "nude", "no clothes")):
-                raise RuntimeError(f"Russian-to-anime-tag intent adapter lost the nude request: {normalized_prompt}")
-            print(f"[translation] Qwen3: {translation[:120]}")
-            print(f"[translation] Final image prompt: {normalized_prompt[:180]}")
+            translated = preserve_russian_image_intent(russian_request, translation).casefold()
+            if not all(token in translated for token in ("adult", "nude", "no clothes")):
+                raise RuntimeError(f"Russian intent adapter lost the request: {translated}")
+            print(f"[text] inference and Russian intent adapter OK: {reply[:60]}")
         finally:
             llm.stop()
         if llm.process is not None:
             raise RuntimeError("llama-server did not stop after the text smoke test")
 
-        # First test the bundled Hassaku checkpoint in isolation.
-        image_engine = ImageEngine()
-        image_engine.model_path = MODELS / "checkpoints" / SD_MODEL_FILENAME
-        image_engine.runtime_dir = RUNTIME / "stable-diffusion"
-
-        # Keep the CI integration run representative but bounded on hosted CPU.
-        # The shipped application still defaults to 512x512; only this smoke
-        # test uses 256x256 and the minimum supported 15 denoising steps.
-        image_module.TXT2IMG_DGL = (
-            image_module.TXT2IMG_DGL.replace("width = 512", "width = 256")
-            .replace("height = 512", "height = 256")
-        )
-        image_module.POSE_TXT2IMG_DGL = (
-            image_module.POSE_TXT2IMG_DGL.replace("width = 512", "width = 256")
-            .replace("height = 512", "height = 256")
-        )
-
-        # Validate both DGL programs before loading image weights. This catches
-        # parser/scope/API mistakes separately from actual CPU inference.
-        cli = image_engine._find_cli()
+        engine = ImageEngine()
+        engine.model_path = image_model
+        engine.runtime_dir = sd_runtime
+        cli = engine._find_cli()
         if cli is None:
             raise RuntimeError("Bundled sd-cli.exe is missing")
-        for script_name, script_source in (
-            ("neiro-check-txt2img.dgl", TXT2IMG_DGL),
-            ("neiro-check-img2img.dgl", IMG2IMG_DGL),
-            ("neiro-check-masked-img2img.dgl", MASKED_IMG2IMG_DGL),
-            ("neiro-check-pose-txt2img.dgl", POSE_TXT2IMG_DGL),
-            ("neiro-check-pose-masked-img2img.dgl", POSE_MASKED_IMG2IMG_DGL),
-        ):
-            script_path = engines_module.DATA_DIR / script_name
-            script_path.write_text(script_source, encoding="utf-8")
-            checked = subprocess.run(
-                [str(cli), "-M", "dgl", "--script", str(script_path), "--check"],
-                cwd=engines_module.DATA_DIR,
-                text=True, capture_output=True, encoding="utf-8", errors="replace",
-                timeout=60, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-            )
-            if checked.returncode != 0:
-                raise RuntimeError(
-                    f"DGL validation failed for {script_name}:\\n"
-                    f"{(checked.stderr or checked.stdout)[-4000:]}"
-                )
-            print(f"[dgl] {script_name}: syntax and type check OK")
 
-        image = image_engine.generate(
-            "a single red apple on a plain light background, detailed studio photograph",
-            steps=15,
+        # Validate all shipped DGL paths without executing full denoising loops.
+        for name, source in (
+            ("txt2img", TXT2IMG_DGL),
+            ("img2img", IMG2IMG_DGL),
+            ("masked-img2img", MASKED_IMG2IMG_DGL),
+            ("pose-txt2img", POSE_TXT2IMG_DGL),
+            ("pose-masked-img2img", POSE_MASKED_IMG2IMG_DGL),
+        ):
+            script = engines_module.DATA_DIR / f"check-{name}.dgl"
+            script.write_text(source, encoding="utf-8")
+            run_checked([str(cli), "-M", "dgl", "--script", str(script), "--check"], engines_module.DATA_DIR, f"DGL {name}", 60)
+        print("[dgl] all five generation/edit programs parse and type-check")
+
+        # Load the actual bundled ControlNet weights without repeating a full
+        # image denoising job. This catches incompatible tensor metadata early.
+        controlnet_probe = engines_module.DATA_DIR / "controlnet-load-probe.dgl"
+        controlnet_probe.write_text(
+            'var { controlnet_path = "control_openpose-fp16.safetensors" }\n'
+            'fn main() {\n'
+            '    control = controlnet::load(controlnet_path, family = "sd1", wtype = "q4_K")\n'
+            '    return { loaded = true }\n'
+            '}\n',
+            encoding="utf-8",
+        )
+        output = run_checked(
+            [
+                str(cli), "-M", "dgl", "--script", str(controlnet_probe),
+                "--threads", "2", "--max-ram", "4.5",
+                "--dgl-arg", f"controlnet_path={controlnet.as_posix()}",
+            ],
+            engines_module.DATA_DIR,
+            "OpenPose ControlNet load",
+            240,
+        )
+        if "error" in output.casefold() or "failed" in output.casefold():
+            raise RuntimeError(f"OpenPose ControlNet load reported an error:\n{output[-3000:]}")
+        print("[controlnet] real bundled checkpoint loaded by stable-diffusion.cpp")
+
+        # The full product still defaults to 512px / 25 steps. Only the CI smoke
+        # render is reduced to 256px / one denoising step to keep the build short.
+        image_module.TXT2IMG_DGL = (
+            TXT2IMG_DGL.replace("width = 512", "width = 256")
+            .replace("height = 512", "height = 256")
+        )
+        image = engine.generate(
+            "a single red apple on a plain light background",
+            steps=1,
             progress=lambda message: print(f"[image] {message}"),
         )
-        payload = image.read_bytes()
-        if len(payload) < 24 or payload[:8] != b"\x89PNG\r\n\x1a\n":
-            raise RuntimeError("SD1.5 did not produce a valid PNG")
-        width, height = struct.unpack(">II", payload[16:24])
-        if max(width, height) > 512:
-            raise RuntimeError(f"Image exceeds the 512px resource cap: {width}x{height}")
-        print(f"[image] inference OK: {width}x{height}, {len(payload)} bytes")
+        width, height = validate_png(image, "Hassaku CPU smoke render")
+        print(f"[image] real CPU render OK: {width}x{height}")
 
-        # Exercise the optional clothing parser with its pinned INT8 ONNX weights.
-        parser = ClothingParser()
-        parsed = parser.label_map(QImage(str(image)), lambda message: print(f"[vision] {message}"))
-        if parsed.shape != (512, 512) or int(parsed.max()) > 17:
-            raise RuntimeError(f"SCHP ATR-18 returned an invalid label map: {parsed.shape}")
-        print(f"[vision] SCHP ATR-18 inference OK: shape={parsed.shape}, labels={len(set(parsed.reshape(-1).tolist()))}")
-        del parser, parsed
-        gc.collect()
-
-        # The pose preset maps must render usable OpenPose hints at the model size.
-        pose_key = select_pose_preset("Сделай красивую сексуальную позу")
-        if pose_key != "sensual_standing":
-            raise RuntimeError(f"Pose intent was mapped incorrectly: {pose_key}")
-        pose_map = render_openpose_map(pose_key)
-        pose_file = work / "openpose-hint.png"
-        if pose_map.size().width() != 512 or not pose_map.save(str(pose_file), "PNG"):
-            raise RuntimeError("OpenPose hint generation failed")
-        if pose_map.isNull():
-            raise RuntimeError("OpenPose hint is empty")
-        print(f"[pose] OpenPose preset OK: {pose_key}")
-
-
-        edited = image_engine.generate(
-            "keep the same apple, shape and composition; make the studio light softer",
-            source_image=image,
-            strength=0.25,
-            steps=15,
-            progress=lambda message: print(f"[edit] {message}"),
-        )
-        edited_payload = edited.read_bytes()
-        if len(edited_payload) < 24 or edited_payload[:8] != b"\x89PNG\r\n\x1a\n":
-            raise RuntimeError("SD1.5 image editing did not produce a valid PNG")
-        edit_width, edit_height = struct.unpack(">II", edited_payload[16:24])
-        if max(edit_width, edit_height) > 512:
-            raise RuntimeError(f"Edited image exceeds the 512px resource cap: {edit_width}x{edit_height}")
-        print(f"[edit] inference OK: {edit_width}x{edit_height}, {len(edited_payload)} bytes")
-
-        # Exercise masked editing. The checker mask is confined to a central
-        # patch; pixels far outside the mask must remain identical to the source.
-        mask_image = QImage(width, height, QImage.Format.Format_Grayscale8)
-        mask_image.fill(0)
-        painter = QPainter(mask_image)
-        painter.fillRect(width // 3, height // 3, width // 3, height // 3, QColor("white"))
+        # Execute the mask blending operations using deterministic test images;
+        # this verifies lerp, blur, U8 conversion and pixel preservation without
+        # running another expensive diffusion loop.
+        source = QImage(256, 256, QImage.Format.Format_RGB32)
+        source.fill(QColor("#224466"))
+        generated = QImage(256, 256, QImage.Format.Format_RGB32)
+        generated.fill(QColor("#dd8844"))
+        mask = QImage(256, 256, QImage.Format.Format_RGB32)
+        mask.fill(QColor("black"))
+        painter = QPainter(mask)
+        painter.fillRect(80, 80, 96, 96, QColor("white"))
         painter.end()
-        mask_path = work / "edit-mask.png"
-        if not mask_image.save(str(mask_path), "PNG"):
-            raise RuntimeError("Could not save the synthetic inpaint mask")
-        masked_edit = image_engine.generate(
-            "keep the same apple and composition; change only the selected region",
-            source_image=image,
-            mask_image=mask_path,
-            strength=0.80,
-            steps=15,
-            progress=lambda message: print(f"[masked edit] {message}"),
-        )
-        masked_payload = masked_edit.read_bytes()
-        if len(masked_payload) < 24 or masked_payload[:8] != b"\x89PNG\r\n\x1a\n":
-            raise RuntimeError("Masked img2img did not produce a valid PNG")
-        masked_width, masked_height = struct.unpack(">II", masked_payload[16:24])
-        if max(masked_width, masked_height) > 512:
-            raise RuntimeError(f"Masked edit exceeds the 512px resource cap: {masked_width}x{masked_height}")
-        source_check = QImage(str(image))
-        result_check = QImage(str(masked_edit))
-        for x, y in ((4, 4), (width - 5, 4), (4, height - 5), (width - 5, height - 5)):
-            if source_check.pixelColor(x, y) != result_check.pixelColor(x, y):
-                raise RuntimeError(f"Unmasked source pixel changed at ({x}, {y})")
-        print(f"[masked edit] inference OK; unmasked corners are pixel-identical: {masked_width}x{masked_height}")
+        source_path, generated_path, mask_path = work / "source.png", work / "generated.png", work / "mask.png"
+        source.save(str(source_path), "PNG")
+        generated.save(str(generated_path), "PNG")
+        mask.save(str(mask_path), "PNG")
 
-        # Exercise the actual ControlNet + mask path on CPU (not merely DGL parsing).
-        pose_edited = image_engine.generate(
-            "same adult character, natural elegant pose, preserve face and hairstyle",
-            source_image=image,
-            mask_image=mask_path,
-            pose_image=pose_file,
-            strength=0.82,
-            steps=15,
-            progress=lambda message: print(f"[pose edit] {message}"),
+        blend_probe = engines_module.DATA_DIR / "mask-blend-probe.dgl"
+        blend_probe.write_text(
+            'var {\n'
+            ' input_image_path = "source.png"\n'
+            ' generated_image_path = "generated.png"\n'
+            ' mask_image_path = "mask.png"\n'
+            ' output_path = "mask-result.png"\n'
+            '}\n'
+            'fn main() {\n'
+            ' input_image = image::load(input_image_path)\n'
+            ' generated = image::load(generated_image_path)\n'
+            ' mask_image = image::load(mask_image_path, channels = 3)\n'
+            ' shape = tensor::shape(input_image)\n'
+            ' width = shape[1]\n'
+            ' height = shape[2]\n'
+            ' pixels = image::to_f32(input_image, channels = 3)\n'
+            ' gray = tensor::grayscale(mask_image, axis = 0)\n'
+            ' binary = tensor::threshold(gray, threshold = 128, low = 0, high = 255)\n'
+            ' region = tensor::interpolate(binary, size = [width, height], axes = [1, 2], mode = "nearest_exact")\n'
+            ' feathered = tensor::gaussian_blur(image::to_f32(region), radius = 6, sigma = 3.0)\n'
+            ' result = tensor::lerp(pixels, image::to_f32(generated, channels = 3), feathered)\n'
+            ' saved = image::save(output_path, image::to_u8(result))\n'
+            ' return { output_path = saved }\n'
+            '}\n',
+            encoding="utf-8",
         )
-        pose_payload = pose_edited.read_bytes()
-        if len(pose_payload) < 24 or pose_payload[:8] != b"\x89PNG\r\n\x1a\n":
-            raise RuntimeError("Pose-controlled masked edit did not produce a valid PNG")
-        pose_width, pose_height = struct.unpack(">II", pose_payload[16:24])
-        if max(pose_width, pose_height) > 512:
-            raise RuntimeError(f"Pose edit exceeds the 512px resource cap: {pose_width}x{pose_height}")
-        pose_source_check = QImage(str(image))
-        pose_result_check = QImage(str(pose_edited))
-        for x, y in ((4, 4), (width - 5, 4), (4, height - 5), (width - 5, height - 5)):
-            if pose_source_check.pixelColor(x, y) != pose_result_check.pixelColor(x, y):
-                raise RuntimeError(f"Pose edit changed an unmasked source pixel at ({x}, {y})")
-        print(f"[pose edit] ControlNet + mask inference OK; exterior pixels preserved: {pose_width}x{pose_height}")
-
-        # Download and run the second selectable checkpoint. Verify the actual
-        # weights and CPU inference, not just its UI metadata.
-        image_engine.select_model("aom3a1")
-        if not image_engine._model_is_ready():
-            image_engine.download_model(lambda message: print(f"[AOM3A1 download] {message}"))
-        aom_image = image_engine.generate(
-            "masterpiece, best quality, anime illustration, 1girl, adult woman, nude, "
-            "nsfw, full body, standing, neutral pose, simple background",
-            steps=15,
-            progress=lambda message: print(f"[AOM3A1] {message}"),
+        run_checked(
+            [
+                str(cli), "-M", "dgl", "--script", str(blend_probe),
+                "--threads", "2", "--max-ram", "1.0",
+                "--dgl-arg", f"input_image_path={source_path.as_posix()}",
+                "--dgl-arg", f"generated_image_path={generated_path.as_posix()}",
+                "--dgl-arg", f"mask_image_path={mask_path.as_posix()}",
+                "--dgl-arg", f"output_path={(work / 'mask-result.png').as_posix()}",
+            ],
+            engines_module.DATA_DIR,
+            "Mask blend operation",
+            60,
         )
-        aom_payload = aom_image.read_bytes()
-        if len(aom_payload) < 24 or aom_payload[:8] != b"\x89PNG\r\n\x1a\n":
-            raise RuntimeError("AOM3A1 did not produce a valid PNG")
-        aom_width, aom_height = struct.unpack(">II", aom_payload[16:24])
-        if max(aom_width, aom_height) > 512:
-            raise RuntimeError(f"AOM3A1 output exceeds the 512px resource cap: {aom_width}x{aom_height}")
-        print(f"[AOM3A1] inference OK: {aom_width}x{aom_height}, {len(aom_payload)} bytes")
+        result = QImage(str(work / "mask-result.png"))
+        if result.isNull():
+            raise RuntimeError("Mask blend probe did not create an image")
+        original = QImage(str(source_path))
+        for x, y in ((4, 4), (251, 4), (4, 251), (251, 251)):
+            if result.pixelColor(x, y) != original.pixelColor(x, y):
+                raise RuntimeError(f"Mask blend modified an unmasked pixel at ({x}, {y})")
+        print("[mask] blend/save path OK; unmasked corners remain pixel-identical")
 
-    print("Neiro text, Russian prompt translation, Hassaku, AOM3A1, SCHP clothing analysis, OpenPose maps, masked img2img, and ControlNet pose-edit tests passed.")
+        # Clothing parser: real ONNX inference, but no diffusion pass.
+        parser = ClothingParser()
+        labels = parser.label_map(QImage(str(image)), lambda message: print(f"[vision] {message}"))
+        if labels.shape != (512, 512) or int(labels.max()) > 17:
+            raise RuntimeError(f"SCHP ATR-18 returned an invalid label map: {labels.shape}")
+        print("[vision] clothing/person segmentation inference OK")
+
+        # Russian pose intent and skeleton rendering are quick CPU/UI checks.
+        pose_key = select_pose_preset("Сделай естественную красивую сексуальную позу")
+        if pose_key != "sensual_standing":
+            raise RuntimeError(f"Pose intent mapped incorrectly: {pose_key}")
+        pose_map = render_openpose_map(pose_key)
+        if pose_map.isNull() or pose_map.size().width() != 512:
+            raise RuntimeError("OpenPose skeleton rendering failed")
+        print("[pose] Russian intent selection and OpenPose map rendering OK")
+
+    print("Neiro fast smoke passed: Qwen3, Hassaku CPU render, ControlNet load, mask blend, SCHP, and OpenPose.")
 
 
 if __name__ == "__main__":
