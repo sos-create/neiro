@@ -82,6 +82,67 @@ jobs:
           Write-Host "Single-file installer size: $([math]::Round($size / 1GB, 2)) GiB"
           if ($size -ge 4200000000) { throw "Installer exceeds the 4.2 GB Windows single-EXE limit" }
           Get-FileHash $installer -Algorithm SHA256
+      - name: Test silent installation, legacy cleanup, and user-data preservation
+        shell: pwsh
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP "Neiro-Upgrade-Test"
+          $appDir = Join-Path $root "app"
+          $workspace = Join-Path $root "workspace"
+          $installer = (Resolve-Path "dist-installer\Neiro-Setup.exe").Path
+          $folders = @(
+            (Join-Path $appDir "models\legacy"),
+            (Join-Path $appDir "runtime\legacy"),
+            (Join-Path $workspace "models\old-qwen"),
+            (Join-Path $workspace "runtime\old-llm"),
+            (Join-Path $workspace "cache"),
+            (Join-Path $workspace "source-cache"),
+            (Join-Path $workspace "generated"),
+            (Join-Path $workspace "attachments")
+          )
+          New-Item -ItemType Directory -Force -Path $folders | Out-Null
+          "old model" | Set-Content (Join-Path $appDir "models\legacy\old.safetensors")
+          "old runtime" | Set-Content (Join-Path $appDir "runtime\legacy\old.dll")
+          "old qwen" | Set-Content (Join-Path $workspace "models\old-qwen\qwen.gguf")
+          "old llm" | Set-Content (Join-Path $workspace "runtime\old-llm\llama.exe")
+          "temporary" | Set-Content (Join-Path $workspace "cache\old.tmp")
+          "temporary source" | Set-Content (Join-Path $workspace "source-cache\old.png")
+          "user image" | Set-Content (Join-Path $workspace "generated\keep.png")
+          "user attachment" | Set-Content (Join-Path $workspace "attachments\keep.txt")
+          New-Item -Path "HKCU:\Software\Neiro" -Force | Out-Null
+          Set-ItemProperty -Path "HKCU:\Software\Neiro" -Name Workspace -Value $workspace
+          & $installer "/DIR=$appDir" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-
+          if ($LASTEXITCODE -ne 0) { throw "Silent installation failed: $LASTEXITCODE" }
+          $required = @(
+            (Join-Path $appDir "Neiro.exe"),
+            (Join-Path $appDir "models\anima\anima-turbo-v1.2-Q4_K.gguf"),
+            (Join-Path $appDir "models\anima\qwen_3_06b_base.safetensors"),
+            (Join-Path $appDir "models\anima\qwen_image_vae.safetensors"),
+            (Join-Path $appDir "runtime\stable-diffusion")
+          )
+          foreach ($item in $required) {
+            if (!(Test-Path $item)) { throw "New installation file missing: $item" }
+          }
+          $oldPaths = @(
+            (Join-Path $appDir "models\legacy\old.safetensors"),
+            (Join-Path $appDir "runtime\legacy\old.dll"),
+            (Join-Path $workspace "models"),
+            (Join-Path $workspace "runtime"),
+            (Join-Path $workspace "cache"),
+            (Join-Path $workspace "source-cache")
+          )
+          foreach ($item in $oldPaths) {
+            if (Test-Path $item) { throw "Legacy file/folder was not removed: $item" }
+          }
+          if (!(Test-Path (Join-Path $workspace "generated\keep.png"))) { throw "Generated user image was deleted during upgrade" }
+          if (!(Test-Path (Join-Path $workspace "attachments\keep.txt"))) { throw "User attachment was deleted during upgrade" }
+          $uninstaller = Join-Path $appDir "unins000.exe"
+          if (!(Test-Path $uninstaller)) { throw "Uninstaller was not created" }
+          & $uninstaller /VERYSILENT /SUPPRESSMSGBOXES /NORESTART
+          if ($LASTEXITCODE -ne 0) { throw "Silent uninstall failed: $LASTEXITCODE" }
+          if (!(Test-Path (Join-Path $workspace "generated\keep.png"))) { throw "Uninstall deleted generated user image" }
+          if (!(Test-Path (Join-Path $workspace "attachments\keep.txt"))) { throw "Uninstall deleted user attachment" }
+          Remove-Item -Path "HKCU:\Software\Neiro" -Recurse -Force -ErrorAction SilentlyContinue
+          Write-Host "Upgrade test passed: old models/runtime/cache removed; generated images and attachments preserved through install and uninstall."
       - name: Upload one standalone EXE installer (not a ZIP)
         uses: actions/upload-artifact@v7
         with:
