@@ -32,10 +32,16 @@ def test_only_one_native_anima_pipeline_is_configured():
 
 
 def test_anima_turbo_uses_official_fast_profile():
-    assert "cfg_scale = 1.0" in ANIMA_TXT2IMG_DGL
+    assert "guided = pos" in ANIMA_TXT2IMG_DGL
+    assert "negative_prompt" not in ANIMA_TXT2IMG_DGL
+    assert "cfg_scale" not in ANIMA_TXT2IMG_DGL
     assert 'method = "euler"' in ANIMA_TXT2IMG_DGL
     assert "steps = 8" in ANIMA_TXT2IMG_DGL
     assert "Euler" not in ANIMA_TXT2IMG_DGL
+    for script in (ANIMA_TXT2IMG_DGL, ANIMA_IMG2IMG_DGL, ANIMA_MASKED_IMG2IMG_DGL):
+        assert "negative_prompt" not in script
+        assert "negative = encode_prompt" not in script
+        assert "guided = pos" in script
 
 
 def test_edit_templates_use_same_anima_model_and_no_extra_networks():
@@ -123,6 +129,8 @@ def test_generation_passes_russian_prompt_and_enforces_ram_budget(tmp_path, monk
     assert args[args.index("--max-ram") + 1] == f"{IMAGE_MANAGED_WEIGHT_RAM_GIB:.1f}"
     assert captured["kwargs"]["memory_limit_gib"] == IMAGE_PROCESS_RAM_LIMIT_GIB
     assert captured["kwargs"]["timeout"] == 3600
+    assert not any("negative_prompt=" in arg for arg in args)
+    assert not any("cfg_scale=" in arg for arg in args)
 
 
 def test_generation_stops_when_disk_space_is_low(tmp_path, monkeypatch):
