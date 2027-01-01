@@ -58,6 +58,12 @@ def test_russian_adult_prompt_gets_explicit_tags_without_translation():
     assert "safe" not in lowered
 
 
+def test_undressing_terms_trigger_nsfw_mode():
+    for prompt in ("Убери одежду с персонажа", "Сними всю одежду", "Remove clothes"):
+        tagged = image_tools._validate_prompt(prompt).casefold()
+        assert "nsfw" in tagged and "explicit" in tagged
+
+
 def test_non_explicit_prompt_does_not_get_nsfw_tags():
     prompt = image_tools._validate_prompt("Совершеннолетняя аниме-девушка в синем платье")
     assert "masterpiece" in prompt
@@ -71,6 +77,8 @@ def test_non_explicit_prompt_does_not_get_nsfw_tags():
     (
         "Хентай со школьницей, nude",
         "Хентай с 16-летней героиней",
+        "Хентай с девочкой, nude",
+        "Explicit image of a boy",
         "Hentai with a 17-year-old character",
         "Hentai with a teenage girl",
         "NSFW art with a little girl",
