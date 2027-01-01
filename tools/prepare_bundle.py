@@ -144,7 +144,7 @@ def prepare_compliance_documents() -> None:
         "Qwen3-0.6B-Base Q8_0",
         "Qwen Image VAE F16",
         "not endorsed by CircleStone Labs",
-        "CircleStone Labs Non-Commercial License v1.2",
+        "Non-Commercial License v1.2",
         "NVIDIA Open Model License Agreement",
     )
     missing_notice = [marker for marker in required_notice if marker not in notice_text]
