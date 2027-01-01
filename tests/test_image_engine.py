@@ -18,6 +18,7 @@ from neiro.image_tools import (
     AOM3A1_MODEL_URL,
     AOM3A1_MODEL_SHA256,
     preserve_russian_image_intent,
+    is_russian_clothing_removal_request,
     TXT2IMG_DGL,
 )
 
@@ -67,6 +68,14 @@ def test_russian_undress_intent_removes_conflicting_clothing_tags():
     assert "no clothes" in result
     assert "dress" not in result
     assert "shirt" not in result
+
+
+def test_clothing_removal_detector_respects_negation_and_variants():
+    assert is_russian_clothing_removal_request("Раздень совершеннолетнего персонажа")
+    assert is_russian_clothing_removal_request("Убери всю одежду с персонажа")
+    assert is_russian_clothing_removal_request("Сними с неё одежду")
+    assert not is_russian_clothing_removal_request("Не раздевай персонажа")
+    assert not is_russian_clothing_removal_request("Не нужно убирать одежду")
 
 
 def test_negated_undress_request_is_not_converted_to_nudity():
