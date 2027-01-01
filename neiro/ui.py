@@ -226,10 +226,10 @@ class ImageDialog(QDialog):
         source_image = self.source_image
         strength = self.strength.value() / 100
         major_edit = bool(source_image and re.search(
-            r"(раздень\\w*|раздеть|раздет\\w*|обнаж\\w*|"
-            r"(?:убери|убрать|уберите|сними|снять|снимите)\\s+(?:всю\\s+)?"
-            r"(?:одежд\\w*|плать\\w*|куртк\\w*|рубашк\\w*|брюк\\w*)|"
-            r"без\\s+одежд\\w*|nude|naked|undress|remove\\s+(the\\s+)?clothes?)",
+            r"(раздень\w*|раздеть|раздет\w*|обнаж\w*|"
+            r"(?:убери|убрать|уберите|сними|снять|снимите)\s+(?:всю\s+)?"
+            r"(?:одежд\w*|плать\w*|куртк\w*|рубашк\w*|брюк\w*)|"
+            r"без\s+одежд\w*|nude|naked|undress|remove\s+(the\s+)?clothes?)",
             prompt,
             flags=re.IGNORECASE,
         ))

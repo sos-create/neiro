@@ -156,7 +156,7 @@ def main() -> None:
             progress=lambda message: print(f"[AOM3A1] {message}"),
         )
         aom_payload = aom_image.read_bytes()
-        if len(aom_payload) < 24 or aom_payload[:8] != b"\\x89PNG\\r\\n\\x1a\\n":
+        if len(aom_payload) < 24 or aom_payload[:8] != b"\x89PNG\r\n\x1a\n":
             raise RuntimeError("AOM3A1 did not produce a valid PNG")
         aom_width, aom_height = struct.unpack(">II", aom_payload[16:24])
         if max(aom_width, aom_height) > 512:
