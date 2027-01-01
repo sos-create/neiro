@@ -29,6 +29,7 @@ def test_generator_is_the_main_window_and_understands_russian_prompt(qapp, tmp_p
     assert not hasattr(window, "prepare_button")
     assert "6 ГБ" in window.ram_label.text()
     assert "лимит процесса" in window.ram_label.text()
+    assert not hasattr(window, "negative_prompt")
 
     assert window._cyrillic_font
     metrics = QFontMetrics(window.prompt.font())
