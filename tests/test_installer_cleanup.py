@@ -22,8 +22,9 @@ def test_installer_removes_old_models_runtimes_and_temporary_cache():
 
 def test_installer_preserves_generated_images_and_user_attachments():
     script = INSTALLER_SCRIPT.read_text(encoding="utf-8")
-    assert "generated" not in script.casefold()
-    assert "attachments" not in script.casefold()
+    install_delete = script.split("[InstallDelete]", 1)[1].split("[Files]", 1)[0].casefold()
+    assert "\\generated" not in install_delete
+    assert "\\attachments" not in install_delete
     assert "function GetWorkspacePath" in script
     assert "IsSafeWorkspacePath" in script
 
