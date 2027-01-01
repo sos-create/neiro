@@ -12,7 +12,7 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import (
     QApplication, QDialog, QFileDialog, QHBoxLayout, QLabel, QMessageBox,
-    QPushButton, QSlider, QTextEdit, QVBoxLayout, QWidget, QLineEdit,
+    QPushButton, QSlider, QTextEdit, QVBoxLayout, QWidget,
     QFrame, QSizePolicy, QSplitter,
 )
 
@@ -246,8 +246,8 @@ class ImageDialog(QDialog):
             QPushButton:disabled { color: #6e7c91; background: #191f2a; border-color: #2a3444; }
             QPushButton#primary { background: #326bc2; border-color: #4a82d6; font-weight: 700; font-size: 15px; padding: 12px; }
             QPushButton#primary:hover { background: #3d7bd6; }
-            QTextEdit, QLineEdit { background: #151d2a; border: 1px solid #2c3a50; border-radius: 9px; padding: 10px; selection-background-color: #396fc4; }
-            QTextEdit:focus, QLineEdit:focus { border-color: #6597dc; }
+            QTextEdit { background: #151d2a; border: 1px solid #2c3a50; border-radius: 9px; padding: 10px; selection-background-color: #396fc4; }
+            QTextEdit:focus { border-color: #6597dc; }
             QLabel#preview { background: #121a27; border: 1px dashed #465a76; border-radius: 12px; }
             QFrame#panel { background: #151c29; border: 1px solid #273449; border-radius: 13px; }
             QSlider::groove:horizontal { height: 6px; background: #35445c; border-radius: 3px; }
@@ -282,14 +282,6 @@ class ImageDialog(QDialog):
         )
         self.prompt.setMinimumHeight(145)
         left.addWidget(self.prompt, 2)
-
-        left.addWidget(QLabel("Исключить из изображения"))
-        self.negative_prompt = QLineEdit()
-        self.negative_prompt.setText(
-            "worst quality, low quality, blurry, bad anatomy, bad hands, "
-            "extra fingers, missing fingers, text, watermark, signature"
-        )
-        left.addWidget(self.negative_prompt)
 
         source_row = QHBoxLayout()
         self.source_button = QPushButton("Исходное изображение…")
@@ -550,7 +542,6 @@ class ImageDialog(QDialog):
         mask = self.mask_image_path
         steps = self.steps.value()
         strength = self.strength.value() / 100
-        negative = self.negative_prompt.text()
 
         def task(report):
             return self.engine.generate(
@@ -559,7 +550,6 @@ class ImageDialog(QDialog):
                 mask_image=mask,
                 strength=strength,
                 steps=steps,
-                negative_prompt=negative,
                 progress=report,
             )
 
@@ -571,7 +561,7 @@ class ImageDialog(QDialog):
 
     def _set_busy(self, busy: bool) -> None:
         for widget in (
-            self.prompt, self.negative_prompt, self.source_button,
+            self.prompt, self.source_button,
             self.clear_source_button, self.mask_button, self.strength,
             self.steps, self.generate_button, self.storage_button,
             self.cache_button, self.open_folder_button,
