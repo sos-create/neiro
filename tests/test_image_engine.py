@@ -345,3 +345,28 @@ def test_source_image_limits_reject_oversized_file(tmp_path):
     source.write_bytes(b"x" * (MAX_SOURCE_IMAGE_BYTES + 1))
     with pytest.raises(ValueError, match="30 МБ"):
         prepare_source_image(source)
+
+
+def test_qwen_image_translation_uses_fresh_no_think_request_and_retries_empty():
+    from neiro.engines import LocalLLM
+
+    llm = LocalLLM.__new__(LocalLLM)
+    calls = []
+
+    def fake_chat(messages, progress=None, max_tokens=0):
+        calls.append((messages, max_tokens))
+        return "" if len(calls) == 1 else "adult woman, anime, requested pose"
+
+    llm.chat = fake_chat
+    result = llm.translate_image_prompt("Сделай взрослую женщину в красивой позе")
+
+    assert result == "adult woman, anime, requested pose"
+    assert len(calls) == 2
+    for messages, max_tokens in calls:
+        assert max_tokens == 512
+        assert len(messages) == 2
+        assert messages[0]["role"] == "system"
+        assert messages[1]["role"] == "user"
+        assert messages[0]["content"].startswith("/no_think")
+        assert messages[1]["content"] == "/no_think\\nСделай взрослую женщину в красивой позе"
+        assert "no chat history" in messages[0]["content"].lower()
