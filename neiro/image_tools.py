@@ -244,7 +244,10 @@ _MINOR_TERMS = re.compile(
     r"(?:\bunderage\b|\bminor\b|\bchild(?:ren)?\b|\bkid\b|"
     r"\bloli\b|\bshota\b|\bteen(?:ager)?\b|\bschoolgirl\b|"
     r"\bschoolboy\b|несовершеннолетн\w*|малолетн\w*|детск\w*|"
-    r"реб[её]нок|школьниц\w*|школьник\w*|подрост\w*)",
+    r"реб[её]нок|школьниц\w*|школьник\w*|подрост\w*|"
+    r"\b(?:[1-9]|1[0-7])(?:[- ]?(?:years?[- ]?old|yo|y/o))\b|"
+    r"\b(?:[1-9]|1[0-7])(?:[- ]?летн\w*|[- ]+лет)\b|"
+    r"\baged\s*(?:[1-9]|1[0-7])\b)",
     re.IGNORECASE,
 )
 
