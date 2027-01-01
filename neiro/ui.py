@@ -424,6 +424,8 @@ class ImageDialog(QDialog):
             self.status.setText(f"Не удалось сменить папку хранения: {exc}")
 
     def clear_temp_cache(self) -> None:
+        # A selected mask lives in source-cache; clear the selection as well as the file.
+        self._clear_mask()
         root = data_dir()
         removed = 0
         for path in (root / "cache", root / "source-cache"):
