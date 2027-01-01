@@ -127,8 +127,10 @@ def test_masked_edit_blends_only_the_selected_source_region():
     assert "image::save(output_path, image::to_u8(result))" in MASKED_IMG2IMG_DGL
     assert "controlnet::load(controlnet_path, family = \"sd1\", wtype = \"q4_K\")" in POSE_TXT2IMG_DGL
     assert "controlnet::apply" in POSE_TXT2IMG_DGL
+    assert 'controlnet_path = "control_openpose-fp16.safetensors"' in POSE_TXT2IMG_DGL
     assert "resized_pose = tensor::interpolate(base_pose, size = [width, height], axes = [1, 2])" in POSE_TXT2IMG_DGL
     assert "controlnet::apply" in POSE_MASKED_IMG2IMG_DGL
+    assert 'controlnet_path = "control_openpose-fp16.safetensors"' in POSE_MASKED_IMG2IMG_DGL
     assert "resized_pose = tensor::interpolate(pose_image, size = [width, height], axes = [1, 2])" in POSE_MASKED_IMG2IMG_DGL
     assert "tensor::lerp(pixels, image::to_f32(generated, channels = 3), blend_mask)" in POSE_MASKED_IMG2IMG_DGL
     assert "image::save(output_path, image::to_u8(result))" in POSE_MASKED_IMG2IMG_DGL
