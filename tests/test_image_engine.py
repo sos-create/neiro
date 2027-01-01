@@ -2,6 +2,7 @@ from neiro.image_tools import (
     DEFAULT_NEGATIVE_PROMPT,
     IMG2IMG_DGL,
     IMAGE_CPU_THREADS,
+    IMAGE_CLIP_SKIP,
     IMAGE_MIN_FREE_RAM_GIB,
     IMAGE_STEPS,
     MAX_IMAGE_SIDE,
@@ -13,12 +14,14 @@ from neiro.image_tools import (
 )
 
 
-def test_single_image_model_is_universal_dreamshaper():
-    assert SD_MODEL_NAME == "DreamShaper 8"
-    assert SD_MODEL_REPO == "Lykon/DreamShaper"
-    assert SD_MODEL_FILENAME == "DreamShaper_8_pruned.safetensors"
-    assert SD_MODEL_SHA256 == "879db523c30d3b9017143d56705015e15a2cb5628762c11d086fed9538abd7fd"
+def test_single_image_model_is_hassaku_anime_checkpoint():
+    assert SD_MODEL_NAME == "Hassaku v1.2"
+    assert "Civitai model 2583" in SD_MODEL_REPO
+    assert SD_MODEL_FILENAME == "hassakuV1_2.safetensors"
+    assert SD_MODEL_URL == "https://civitai.com/api/download/models/62528"
+    assert SD_MODEL_SHA256 == "d3cd6ac55ae99c4848af5bde90b47306b17ee0a3a7b1aff4a7187284d3cdbf0e"
     assert len(SD_MODEL_SHA256) == 64
+    assert IMAGE_CLIP_SKIP == 2
 
 
 def test_generation_scripts_use_full_quality_cfg_and_negative_prompt():
