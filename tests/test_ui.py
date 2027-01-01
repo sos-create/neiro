@@ -57,7 +57,7 @@ def test_image_dialog_renders_controls_and_safe_mode(qapp, tmp_path, monkeypatch
     labels = [label.text() for label in dialog.findChildren(ui.QLabel)]
     assert any("512×512" in label and "RAM" in label for label in labels)
     assert not hasattr(dialog, "custom_button")
-    assert "DreamShaper 8" in dialog.model_status.text()
+    assert "Hassaku v1.2" in dialog.model_status.text()
     assert not dialog.save_button.isEnabled()
     dialog.close()
     parent.close()
