@@ -36,7 +36,7 @@ def test_translator_is_stateless_and_uses_cpu_int8(monkeypatch, tmp_path):
 
         def encode(self, text, out_type=str):
             assert out_type is str
-            return [text]
+            return [text, "</s>"]
 
         def decode(self, tokens):
             return f"English output {tokens[0]}"
@@ -61,8 +61,8 @@ def test_translator_is_stateless_and_uses_cpu_int8(monkeypatch, tmp_path):
     assert first == "English output translated-1"
     assert second == "English output translated-2"
     assert len(instances) == 2  # A fresh inference instance for every prompt.
-    assert batches[0][0] == [["Нарисуй взрослую женщину без одежды"]]
-    assert batches[1][0] == [["Поменяй цвет волос на серебряный"]]
+    assert batches[0][0] == [["Нарисуй взрослую женщину без одежды", "</s>"]]
+    assert batches[1][0] == [["Поменяй цвет волос на серебряный", "</s>"]]
     assert batches[0][2] == 1
     assert batches[1][2] == 2
     for instance in instances:
