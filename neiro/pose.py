@@ -8,11 +8,12 @@ from PySide6.QtGui import QImage, QPainter, QPen, QColor
 
 CONTROLNET_MODEL_NAME = "OpenPose ControlNet SD 1.5"
 CONTROLNET_MODEL_URL = (
-    "https://huggingface.co/lllyasviel/sd-controlnet-openpose/resolve/main/"
-    "diffusion_pytorch_model.safetensors"
+    "https://huggingface.co/webui/ControlNet-modules-safetensors/resolve/"
+    "653355c3815dfe0a3749d591a62c06cc3407c079/"
+    "control_openpose-fp16.safetensors"
 )
-CONTROLNET_MODEL_SHA256 = "a3ca16220ebd7220d37a67d68329b4290f2c72a854955fd35f84b97c85596e5b"
-CONTROLNET_MODEL_FILENAME = "sd15-openpose-controlnet.safetensors"
+CONTROLNET_MODEL_SHA256 = "337a30c5636697704370bd2413b43cebf1937abcdccc96f3525018ad5c220702"
+CONTROLNET_MODEL_FILENAME = "control_openpose-fp16.safetensors"
 POSE_MIN_FREE_RAM_GIB = 5.0
 
 # COCO/OpenPose BODY_18 joints: nose, neck, shoulders, elbows, wrists,
