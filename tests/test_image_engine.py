@@ -21,27 +21,54 @@ from neiro.safety import DiskSpaceError
 
 
 def test_only_one_native_anima_pipeline_is_configured():
-    assert "Anima Turbo v1.2" in image_tools.ANIMA_MODEL_NAME
+    assert "Anima Aesthetic 1.1" in image_tools.ANIMA_MODEL_NAME
+    assert "Anima-Aesthetic-1.1-Q4_K.gguf" in ANIMA_TXT2IMG_DGL
+    assert "Qwen3-0.6B-Base-Q8_0.gguf" in ANIMA_TXT2IMG_DGL
+    assert "Qwen-Image-VAE-F16-Image.safetensors" in ANIMA_TXT2IMG_DGL
     assert "load_dit(model_path, family = \"anima\"" in ANIMA_TXT2IMG_DGL
     assert "load_text_encoder(text_path, family = \"anima\"" in ANIMA_TXT2IMG_DGL
     assert "load_vae(vae_path, family = \"anima\"" in ANIMA_TXT2IMG_DGL
     assert "translate" not in ANIMA_TXT2IMG_DGL.casefold()
-    assert IMAGE_STEPS == 8
+    assert IMAGE_STEPS == 20
+    assert image_tools.IMAGE_CFG_SCALE == 4.0
     assert image_tools.IMAGE_MIN_FREE_RAM_GIB == 2.0
     assert IMAGE_MANAGED_WEIGHT_RAM_GIB < IMAGE_PROCESS_RAM_LIMIT_GIB <= 6.0
 
 
-def test_anima_turbo_uses_official_fast_profile():
-    assert "guided = pos" in ANIMA_TXT2IMG_DGL
-    assert "negative_prompt" not in ANIMA_TXT2IMG_DGL
-    assert "cfg_scale" not in ANIMA_TXT2IMG_DGL
+def test_anima_aesthetic_uses_classifier_free_guidance_and_adult_tagging():
+    assert "guided = cfg(pos, neg, scale = cfg_scale)" in ANIMA_TXT2IMG_DGL
+    assert "negative_prompt" in ANIMA_TXT2IMG_DGL
+    assert "cfg_scale = 4.0" in ANIMA_TXT2IMG_DGL
     assert 'method = "euler"' in ANIMA_TXT2IMG_DGL
-    assert "steps = 8" in ANIMA_TXT2IMG_DGL
-    assert "Euler" not in ANIMA_TXT2IMG_DGL
+    assert "steps = 20" in ANIMA_TXT2IMG_DGL
     for script in (ANIMA_TXT2IMG_DGL, ANIMA_IMG2IMG_DGL, ANIMA_MASKED_IMG2IMG_DGL):
-        assert "negative_prompt" not in script
-        assert "negative = encode_prompt" not in script
-        assert "guided = pos" in script
+        assert "negative = encode_prompt" in script
+        assert "guided = cfg(pos, neg, scale = cfg_scale)" in script
+
+
+def test_russian_adult_prompt_gets_explicit_tags_without_translation():
+    prompt = image_tools._validate_prompt(
+        "Хентай с совершеннолетней аниме-девушкой, полностью обнажённая"
+    )
+    lowered = prompt.casefold()
+    assert "nsfw" in lowered
+    assert "explicit" in lowered
+    assert "hentai" in lowered
+    assert "adult" in lowered
+    assert "совершеннолетней" in lowered
+    assert "safe" not in lowered
+
+
+def test_non_explicit_prompt_does_not_get_nsfw_tags():
+    prompt = image_tools._validate_prompt("Совершеннолетняя аниме-девушка в синем платье")
+    assert "masterpiece" in prompt
+    assert "nsfw" not in prompt.casefold()
+    assert "explicit" not in prompt.casefold()
+
+
+def test_explicit_prompt_rejects_underage_characters():
+    with pytest.raises(ValueError, match="совершеннолетние"):
+        image_tools._validate_prompt("Хентай со школьницей, nude")
 
 
 def test_edit_templates_use_same_anima_model_and_no_extra_networks():
@@ -50,6 +77,7 @@ def test_edit_templates_use_same_anima_model_and_no_extra_networks():
         assert 'load_dit(model_path' in script
         assert 'load_text_encoder(text_path' in script
         assert 'load_vae(vae_path' in script
+        assert "guided = cfg(pos, neg, scale = cfg_scale)" in script
     assert "tensor::lerp" in ANIMA_MASKED_IMG2IMG_DGL
     assert "controlnet" not in ANIMA_MASKED_IMG2IMG_DGL.casefold()
 
@@ -87,7 +115,7 @@ def test_mask_is_resized_to_source_and_saved(tmp_path, monkeypatch):
 def test_generation_passes_russian_prompt_and_enforces_ram_budget(tmp_path, monkeypatch):
     engine = ImageEngine()
     engine.model_path = tmp_path / "anima.gguf"
-    engine.text_path = tmp_path / "qwen.safetensors"
+    engine.text_path = tmp_path / "qwen.gguf"
     engine.vae_path = tmp_path / "vae.safetensors"
     for path in (engine.model_path, engine.text_path, engine.vae_path):
         path.write_bytes(b"test")
@@ -124,13 +152,13 @@ def test_generation_passes_russian_prompt_and_enforces_ram_budget(tmp_path, monk
 
     assert result.is_file()
     args = captured["args"]
-    assert any(arg == f"prompt={prompt}" for arg in args)
+    assert any(arg == f"prompt=masterpiece, best quality, {prompt}" for arg in args)
     assert "--max-ram" in args
     assert args[args.index("--max-ram") + 1] == f"{IMAGE_MANAGED_WEIGHT_RAM_GIB:.1f}"
     assert captured["kwargs"]["memory_limit_gib"] == IMAGE_PROCESS_RAM_LIMIT_GIB
     assert captured["kwargs"]["timeout"] == 3600
-    assert not any("negative_prompt=" in arg for arg in args)
-    assert not any("cfg_scale=" in arg for arg in args)
+    assert any(arg == f"negative_prompt={image_tools.ANIMA_NEGATIVE_PROMPT}" for arg in args)
+    assert any(arg == "cfg_scale=4.0" for arg in args)
 
 
 def test_generation_stops_when_disk_space_is_low(tmp_path, monkeypatch):
