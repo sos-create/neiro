@@ -448,7 +448,7 @@ class ImageEngine:
                 str(cli), "-M", "dgl", "--script", str(script),
                 "--threads", str(IMAGE_CPU_THREADS),
                 "--max-ram", f"{IMAGE_MANAGED_WEIGHT_RAM_GIB:.1f}",
-                "--disable-prefetch", "--segmented-compute", "on",
+                "--disable-prefetch", "--mmap",
                 "--dgl-arg", f"model_path={self.model_path.as_posix()}",
                 "--dgl-arg", f"text_path={self.text_path.as_posix()}",
                 "--dgl-arg", f"vae_path={self.vae_path.as_posix()}",
