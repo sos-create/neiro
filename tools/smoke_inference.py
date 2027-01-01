@@ -139,7 +139,7 @@ def main() -> None:
                 russian_request,
                 lambda message: print(f"[translation] {message}"),
             )
-            if any("\\u0400" <= char <= "\\u04ff" for char in translation):
+            if any("\u0400" <= char <= "\u04ff" for char in translation):
                 raise RuntimeError(f"Translator left Russian text in its output: {translation}")
             translation_lower = translation.casefold()
             if "nude" not in translation_lower and "no clothes" not in translation_lower:
