@@ -1,12 +1,16 @@
+from __future__ import annotations
+
 import sys
+
 from PySide6.QtWidgets import QApplication
-from neiro.ui import MainWindow
+
+from bdo_companion.ui import MainWindow
 
 
 def main() -> int:
     app = QApplication(sys.argv)
-    app.setApplicationName("Neiro")
-    app.setOrganizationName("Neiro")
+    app.setApplicationName("BDO Ninja Companion")
+    app.setOrganizationName("Open Companion")
     window = MainWindow()
     window.show()
     return app.exec()
