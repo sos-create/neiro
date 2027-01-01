@@ -1,6 +1,8 @@
 from neiro.image_tools import (
     DEFAULT_NEGATIVE_PROMPT,
     IMG2IMG_DGL,
+    MASKED_IMG2IMG_DGL,
+    prepare_source_mask,
     IMAGE_CPU_THREADS,
     IMAGE_CLIP_SKIP,
     IMAGE_MIN_FREE_RAM_GIB,
@@ -75,6 +77,40 @@ def test_negated_undress_request_is_not_converted_to_nudity():
 
     assert "nude" not in result
     assert "dress" in result
+
+
+def test_prepare_source_mask_matches_prepared_image_dimensions(tmp_path, monkeypatch):
+    from PySide6.QtGui import QImage, QPainter, QColor
+    import neiro.image_tools as module
+
+    monkeypatch.setattr(module, "DATA_DIR", tmp_path / "cache")
+    source_path = tmp_path / "source.png"
+    mask_path = tmp_path / "mask.png"
+
+    source = QImage(512, 384, QImage.Format.Format_RGB32)
+    source.fill(QColor("white"))
+    assert source.save(str(source_path), "PNG")
+
+    mask = QImage(256, 192, QImage.Format.Format_RGB32)
+    mask.fill(QColor("black"))
+    painter = QPainter(mask)
+    painter.fillRect(64, 48, 96, 80, QColor("white"))
+    painter.end()
+    assert mask.save(str(mask_path), "PNG")
+
+    prepared, cleanup = prepare_source_mask(mask_path, source_path)
+    assert cleanup is True
+    prepared_image = QImage(str(prepared))
+    assert prepared_image.size() == source.size()
+    assert prepared_image.format() == QImage.Format.Format_Grayscale8
+    assert prepared.exists()
+
+
+def test_masked_edit_blends_only_the_selected_source_region():
+    assert "mask_image_path" in MASKED_IMG2IMG_DGL
+    assert "tensor::gaussian_blur" in MASKED_IMG2IMG_DGL
+    assert "blend_mask = feathered" in MASKED_IMG2IMG_DGL
+    assert "tensor::lerp(pixels, image::to_f32(generated, channels = 3), blend_mask)" in MASKED_IMG2IMG_DGL
 
 
 def test_generation_scripts_use_full_quality_cfg_and_negative_prompt():
