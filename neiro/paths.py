@@ -65,6 +65,19 @@ def set_data_dir(path: str | Path) -> Path:
     global GENERATED_DIR, CACHE_DIR, SOURCE_CACHE_DIR
 
     target = Path(path).expanduser().resolve()
+    drive_root = Path(target.anchor).resolve() if target.anchor else target
+    if target == drive_root:
+        raise ValueError("Нельзя использовать корень диска как папку данных Neiro. Выбери отдельную папку, например D:\\Neiro-Data.")
+    if target == APP_DIR:
+        raise ValueError("Нельзя использовать папку установки Neiro как папку данных.")
+    protected = {Path.home().resolve()}
+    if os.name == "nt":
+        for env_name in ("WINDIR", "SYSTEMROOT", "LOCALAPPDATA", "APPDATA"):
+            value = os.environ.get(env_name)
+            if value:
+                protected.add(Path(value).resolve())
+    if target in protected:
+        raise ValueError("Нельзя использовать системную или домашнюю папку целиком. Выбери отдельную папку Neiro.")
     target.mkdir(parents=True, exist_ok=True)
     probe = target / ".neiro-write-test"
     try:
