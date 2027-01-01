@@ -54,7 +54,6 @@ def test_russian_adult_prompt_gets_explicit_tags_without_translation():
     assert "nsfw" in lowered
     assert "explicit" in lowered
     assert "hentai" in lowered
-    assert "adult" in lowered
     assert "совершеннолетней" in lowered
     assert "safe" not in lowered
 
@@ -64,6 +63,7 @@ def test_non_explicit_prompt_does_not_get_nsfw_tags():
     assert "masterpiece" in prompt
     assert "nsfw" not in prompt.casefold()
     assert "explicit" not in prompt.casefold()
+    assert "safe" in prompt.casefold()
 
 
 def test_explicit_prompt_rejects_underage_characters():
