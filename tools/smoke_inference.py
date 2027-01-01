@@ -132,13 +132,13 @@ def main() -> None:
             print(f"[dgl] checking {name}")
             run_checked(args, workspace, name, timeout=300)
 
-        print("[image] running one real 512x512 Anima Turbo render from a Russian prompt")
+        print("[image] running one real 512x512 Anima Aesthetic render from a Russian prompt")
         result = engine.generate(
             "Аниме-иллюстрация: взрослая девушка-волшебница с длинными серебряными волосами и яркими синими глазами, детальная одежда, красивый ночной город, мягкое кинематографическое освещение",
             steps=8,
             progress=lambda message: print(f"[image] {message}"),
         )
-        width, height = validate_png(result, "Anima Turbo Russian prompt render")
+        width, height = validate_png(result, "Anima Aesthetic Russian prompt render")
         print(f"[image] Russian prompt render passed: {width}x{height}")
 
         edit_prompt = "Сохрани персонажа и фон. Измени только выделенную область: добавь золотые детали и синий узор."
@@ -150,12 +150,12 @@ def main() -> None:
             steps=8,
             progress=lambda message: print(f"[edit] {message}"),
         )
-        ew, eh = validate_png(edited, "Anima Turbo masked edit")
+        ew, eh = validate_png(edited, "Anima Aesthetic masked edit")
         print(f"[edit] masked image edit passed: {ew}x{eh}")
 
     if IMAGE_PROCESS_RAM_LIMIT_GIB != 6.0:
         raise RuntimeError("The hard process memory limit is not 6.0 GiB")
-    print("Neiro Anima smoke passed: native Russian prompt, CPU generation, masked edit, and 6 GB Windows Job Object cap.")
+    print("Neiro Anima Aesthetic smoke passed: native Russian prompt, CPU generation, masked edit, and 6 GB Windows Job Object cap.")
 
 
 if __name__ == "__main__":
