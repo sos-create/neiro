@@ -27,6 +27,7 @@ from .image_tools import (
     preserve_russian_image_intent,
     is_russian_clothing_removal_request,
 )
+from .translator import OfflinePromptTranslator
 from .paths import ATTACHMENTS_DIR, DATA_DIR, GENERATED_DIR
 from .vision import ClothingParser
 from .pose import POSE_PRESETS, is_pose_change_request, pose_prompt_tags, render_openpose_map, select_pose_preset
@@ -597,16 +598,15 @@ class ImageDialog(QDialog):
             pose_for_task: Path | None = None
             try:
                 if has_cyrillic:
-                    if not self.text_engine:
-                        raise RuntimeError("Для русскоязычных запросов нужен локальный переводчик Qwen3.")
-                    report("Qwen3 переводит русский запрос в английские Danbooru-теги…")
-                    try:
-                        translated = self.text_engine.translate_image_prompt(prompt, report).strip()
-                        if not translated:
-                            raise RuntimeError("Qwen3 вернула пустой перевод.")
-                        generation_prompt = preserve_russian_image_intent(prompt, translated)
-                    finally:
+                    # Qwen3 is reserved for chat. OPUS-MT translates one prompt
+                    # only and releases its model before diffusion starts.
+                    if self.text_engine:
+                        report("Освобождаю RAM: останавливаю Qwen3 перед переводом…")
                         self.text_engine.stop()
+                    translated = OfflinePromptTranslator().translate(prompt, report).strip()
+                    if not translated:
+                        raise RuntimeError("Opus-MT вернула пустой перевод.")
+                    generation_prompt = preserve_russian_image_intent(prompt, translated)
                 elif self.text_engine:
                     report("Освобождаю RAM: останавливаю текстовую модель…")
                     self.text_engine.stop()
