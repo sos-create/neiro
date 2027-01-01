@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import shutil
 import sys
+import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -41,6 +42,30 @@ MODEL_FILES = (
     (ANIMA_VAE_FILENAME, ANIMA_VAE_URL, ANIMA_VAE_SHA256, ANIMA_VAE_BYTES),
 )
 
+# Pin the exact upstream GGUF repository revision so the redistributed model
+# always carries its matching full license and attribution notice.
+ANIMA_GGUF_REPO_REVISION = "3fa3bdb6c237cd3abcdc0087e163ed4effe10db1"
+ANIMA_GGUF_REPO = "https://huggingface.co/Pentium95/Anima-Turbo-v1.2-GGUF"
+COMPLIANCE_DOCUMENTS = (
+    (
+        "LICENSE-ANIMA-CircleStone.md",
+        f"{ANIMA_GGUF_REPO}/resolve/{ANIMA_GGUF_REPO_REVISION}/LICENSE.md",
+        ("CircleStone Labs Non-Commercial License v1.2", "3. Distribution", "2(e)"),
+        10_000,
+    ),
+    (
+        "NOTICE-ANIMA.txt",
+        f"{ANIMA_GGUF_REPO}/resolve/{ANIMA_GGUF_REPO_REVISION}/NOTICE",
+        (
+            "The CircleStone Model is licensed by CircleStone Labs LLC",
+            "GGUF quantizations of",
+            "produced by Pentium95",
+            "not an official product",
+        ),
+        500,
+    ),
+)
+
 
 def fetch_file(name: str, url: str, sha: str, minimum_bytes: int) -> Path:
     destination = MODELS / name
@@ -52,6 +77,42 @@ def fetch_file(name: str, url: str, sha: str, minimum_bytes: int) -> Path:
     if not destination.is_file() or destination.stat().st_size < minimum_bytes:
         raise RuntimeError(f"Anima component is incomplete or too small: {name}")
     return destination
+
+
+def prepare_compliance_documents() -> None:
+    """Bundle the upstream full license and attribution notice for model redistribution."""
+    for filename, url, markers, minimum_bytes in COMPLIANCE_DOCUMENTS:
+        destination = BUNDLE / filename
+        if not destination.is_file() or destination.stat().st_size < minimum_bytes:
+            print(f"Downloading required model compliance document: {filename}")
+            request = urllib.request.Request(
+                url,
+                headers={"User-Agent": "Neiro-build/1.0 (model-license-compliance)"},
+            )
+            with urllib.request.urlopen(request, timeout=60) as response:
+                payload = response.read()
+            document = payload.decode("utf-8-sig")
+            missing = [marker for marker in markers if marker not in document]
+            if len(payload) < minimum_bytes or missing:
+                raise RuntimeError(
+                    f"Upstream compliance document {filename} failed validation; "
+                    f"missing markers: {missing}"
+                )
+            temporary = destination.with_suffix(destination.suffix + ".part")
+            try:
+                temporary.write_bytes(payload)
+                temporary.replace(destination)
+            finally:
+                temporary.unlink(missing_ok=True)
+
+        document = destination.read_text(encoding="utf-8-sig")
+        missing = [marker for marker in markers if marker not in document]
+        if destination.stat().st_size < minimum_bytes or missing:
+            raise RuntimeError(
+                f"Bundled compliance document {filename} is incomplete; "
+                f"missing markers: {missing}"
+            )
+        print(f"Validated and bundled: {filename}")
 
 
 def prepare_runtime() -> None:
@@ -92,6 +153,7 @@ def main() -> None:
     for name, url, sha, minimum_bytes in MODEL_FILES:
         fetch_file(name, url, sha, minimum_bytes)
     prepare_runtime()
+    prepare_compliance_documents()
 
     required = [MODELS / item[0] for item in MODEL_FILES]
     missing = [path.name for path in required if not path.is_file()]
@@ -100,16 +162,16 @@ def main() -> None:
 
     metadata = BUNDLE / "MODEL_SOURCES.txt"
     metadata.write_text(
-        "Neiro image engine: Anima Turbo v1.2 Q4_K (single native Russian-prompt generator)\\n"
-        f"Diffusion model: {ANIMA_MODEL_URL}\\n"
-        f"Diffusion SHA256: {ANIMA_MODEL_SHA256}\\n"
-        f"Text encoder: {ANIMA_TEXT_URL}\\n"
-        f"Text encoder SHA256: {ANIMA_TEXT_SHA256}\\n"
-        f"VAE: {ANIMA_VAE_URL}\\n"
-        f"VAE SHA256: {ANIMA_VAE_SHA256}\\n"
-        f"CPU runtime: {SD_URL}\\n"
-        f"CPU runtime SHA256: {SD_SHA256}\\n"
-        "The Anima model is licensed under CircleStone Labs Non-Commercial License v1.2.\\n",
+        "Neiro image engine: Anima Turbo v1.2 Q4_K (single native Russian-prompt generator)\n"
+        f"Diffusion model: {ANIMA_MODEL_URL}\n"
+        f"Diffusion SHA256: {ANIMA_MODEL_SHA256}\n"
+        f"Text encoder: {ANIMA_TEXT_URL}\n"
+        f"Text encoder SHA256: {ANIMA_TEXT_SHA256}\n"
+        f"VAE: {ANIMA_VAE_URL}\n"
+        f"VAE SHA256: {ANIMA_VAE_SHA256}\n"
+        f"CPU runtime: {SD_URL}\n"
+        f"CPU runtime SHA256: {SD_SHA256}\n"
+        "The Anima model is licensed under CircleStone Labs Non-Commercial License v1.2.\n",
         encoding="utf-8",
     )
     total = sum(path.stat().st_size for path in BUNDLE.rglob("*") if path.is_file())
