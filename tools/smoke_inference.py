@@ -171,7 +171,7 @@ def main() -> None:
             progress=lambda message: print(f"[masked edit] {message}"),
         )
         masked_payload = masked_edit.read_bytes()
-        if len(masked_payload) < 24 or masked_payload[:8] != b"\\x89PNG\\r\\n\\x1a\\n":
+        if len(masked_payload) < 24 or masked_payload[:8] != b"\x89PNG\r\n\x1a\n":
             raise RuntimeError("Masked img2img did not produce a valid PNG")
         masked_width, masked_height = struct.unpack(">II", masked_payload[16:24])
         if max(masked_width, masked_height) > 512:
