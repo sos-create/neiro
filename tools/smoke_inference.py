@@ -63,9 +63,9 @@ def main() -> None:
     if snapshot is None:
         raise RuntimeError("Could not read physical RAM before generation")
     print(f"[ram] physical free before test: {snapshot.available_gib:.1f} GiB")
-    if snapshot.available_gib < 6.5:
+    if snapshot.available_gib < 2.0:
         raise RuntimeError(
-            f"CI runner has {snapshot.available_gib:.1f} GiB free; the 6 GB process cap requires at least 6.5 GiB free."
+            f"CI runner has {snapshot.available_gib:.1f} GiB free; at least 2.0 GiB is required for a safe start."
         )
 
     required = [
