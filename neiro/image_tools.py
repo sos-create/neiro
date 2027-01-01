@@ -236,7 +236,7 @@ _NSFW_TERMS = re.compile(
     r"(?:\bhentai\b|\bnsfw\b|\bexplicit\b|\bnude\b|\bnudity\b|"
     r"\bnaked\b|\btopless\b|\bsex(?:ual)?\b|хентай|ню\b|"
     r"эрот\w*|порн\w*|обнаж\w*|гол(?:ая|ый|ое|ые|ым|ую|ой)|"
-    r"раздеть|раздева\w*|без\s+одежды|секс\w*)",
+    r"раздеть|раздет\w*|раздева\w*|снять\s+одежд\w*|без\s+одежды|секс\w*)",
     re.IGNORECASE,
 )
 _HENTAI_TERMS = re.compile(r"(?:\bhentai\b|хентай)", re.IGNORECASE)
@@ -268,9 +268,12 @@ def _validate_prompt(prompt: str) -> str:
 
     prefix = ["masterpiece", "best quality"]
     if is_nsfw:
-        prefix.extend(["nsfw", "explicit", "adult"])
+        prefix.extend(["nsfw", "explicit"])
         if _HENTAI_TERMS.search(prompt):
             prefix.append("hentai")
+    else:
+        # The model card recommends the safe tag for ordinary non-NSFW prompts.
+        prefix.append("safe")
     missing_tags = [tag for tag in prefix if tag.casefold() not in lowered]
     if missing_tags:
         prompt = ", ".join(missing_tags) + ", " + prompt
