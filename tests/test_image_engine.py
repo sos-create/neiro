@@ -175,6 +175,23 @@ def test_image_engine_uses_bundled_single_checkpoint_when_present(tmp_path, monk
     assert engine._find_cli() == cli
 
 
+def test_image_engine_prefers_bundled_openpose_controlnet(tmp_path, monkeypatch):
+    import neiro.image_tools as module
+
+    bundled_models = tmp_path / "bundle-models"
+    user_models = tmp_path / "user-models"
+    bundled_controlnet = bundled_models / "controlnet" / module.CONTROLNET_MODEL_FILENAME
+    bundled_controlnet.parent.mkdir(parents=True)
+    bundled_controlnet.write_bytes(b"bundled controlnet")
+
+    monkeypatch.setattr(module, "BUNDLED_MODELS_DIR", bundled_models)
+    monkeypatch.setattr(module, "MODELS_DIR", user_models)
+    engine = module.ImageEngine()
+
+    assert engine.controlnet_path == bundled_controlnet
+    assert engine.controlnet_path.is_file()
+
+
 def test_local_llm_uses_bundled_model_and_runtime(tmp_path, monkeypatch):
     import neiro.engines as module
 
