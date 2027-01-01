@@ -1,4 +1,4 @@
-name: Neiro Anima Windows installer
+name: Neiro Anima Aesthetic Windows installer
 
 on:
   push:
@@ -11,7 +11,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: neiro-anima-windows-${{ github.ref }}
+  group: neiro-anima-aesthetic-windows-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -31,7 +31,7 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt pytest pyinstaller
-      - name: Download and verify Anima Turbo and CPU runtime
+      - name: Download and verify Anima Aesthetic 1.1 Q4, Qwen3 and CPU runtime
         run: python tools/prepare_bundle.py
       - name: Compile Python sources
         run: python -m compileall -q main.py neiro tests tools
@@ -50,11 +50,11 @@ jobs:
           path: artifacts/ui/neiro-main-window.png
           if-no-files-found: error
           retention-days: 30
-      - name: End-to-end Anima generation and image editing test
+      - name: End-to-end Anima Aesthetic generation and image editing test
         run: python tools/smoke_inference.py
       - name: Import smoke test
         run: |
-          python -c "from neiro.image_tools import ImageEngine; from neiro.ui import ImageDialog; from neiro.paths import set_data_dir; from neiro.safety import run_in_memory_limited_job; print('Neiro Anima imports OK')"
+          python -c "from neiro.image_tools import ImageEngine; from neiro.ui import ImageDialog; from neiro.paths import set_data_dir; from neiro.safety import run_in_memory_limited_job; print('Neiro Anima Aesthetic imports OK')"
       - name: Build standalone image generator
         run: |
           pyinstaller --noconfirm --clean --onefile --windowed --name Neiro --hidden-import PySide6.QtCore --hidden-import PySide6.QtGui --hidden-import PySide6.QtWidgets main.py
@@ -118,9 +118,9 @@ jobs:
           }
           $required = @(
             (Join-Path $appDir "Neiro.exe"),
-            (Join-Path $appDir "models\anima\anima-turbo-v1.2-Q4_K.gguf"),
-            (Join-Path $appDir "models\anima\qwen_3_06b_base.safetensors"),
-            (Join-Path $appDir "models\anima\qwen_image_vae.safetensors"),
+            (Join-Path $appDir "models\anima\Anima-Aesthetic-1.1-Q4_K.gguf"),
+            (Join-Path $appDir "models\anima\Qwen3-0.6B-Base-Q8_0.gguf"),
+            (Join-Path $appDir "models\anima\Qwen-Image-VAE-F16-Image.safetensors"),
             (Join-Path $appDir "runtime\stable-diffusion"),
             (Join-Path $appDir "LICENSE-ANIMA-CircleStone.md"),
             (Join-Path $appDir "NOTICE-ANIMA.txt")
@@ -151,7 +151,7 @@ jobs:
           }
           $appPayload = @(
             (Join-Path $appDir "Neiro.exe"),
-            (Join-Path $appDir "models\anima\anima-turbo-v1.2-Q4_K.gguf"),
+            (Join-Path $appDir "models\anima\Anima-Aesthetic-1.1-Q4_K.gguf"),
             (Join-Path $appDir "runtime\stable-diffusion"),
             (Join-Path $appDir "LICENSE-ANIMA-CircleStone.md"),
             (Join-Path $appDir "NOTICE-ANIMA.txt")
