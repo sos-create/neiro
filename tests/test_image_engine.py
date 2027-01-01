@@ -275,8 +275,10 @@ def test_image_generation_respects_requested_low_step_count(monkeypatch, tmp_pat
     assert captured["steps"] == "steps=1"
     assert result.is_file()
 
-    # Normal app calls keep the production floor of 15 steps.
-    assert "step_floor = 1 if allow_low_steps else 15" in module.inspect.getsource(module.ImageEngine.generate)
+    captured.clear()
+    normal_result = engine.generate("test", steps=1)
+    assert captured["steps"] == "steps=15"
+    assert normal_result.is_file()
 
 
 def test_image_generation_stops_before_subprocess_when_ram_is_low(tmp_path, monkeypatch):
