@@ -63,7 +63,7 @@ jobs:
         run: python tools/smoke_inference_extended.py
       - name: Import smoke test
         run: |
-          python -c "from neiro.image_tools import ImageEngine; from neiro.ui import ImageDialog; print('Neiro image generator imports OK')"
+          python -c "from neiro.image_tools import ImageEngine; from neiro.ui import ImageDialog; from neiro.paths import set_data_dir; from neiro.safety import run_in_memory_limited_job; print('Neiro Anima generator imports OK')"
       - name: Build standalone application
         run: |
           pyinstaller --noconfirm --clean --onefile --windowed --name Neiro --hidden-import PySide6.QtCore --hidden-import PySide6.QtGui --hidden-import PySide6.QtWidgets --collect-all huggingface_hub --collect-all onnxruntime --hidden-import onnxruntime.capi.onnxruntime_pybind11_state main.py
