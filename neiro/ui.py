@@ -24,7 +24,6 @@ from .engines import LocalLLM
 from .attachments import download_image_from_url
 from .image_tools import (
     ImageEngine,
-    IMAGE_PROMPT_TRANSLATION_SYSTEM_PROMPT,
     preserve_russian_image_intent,
     is_russian_clothing_removal_request,
 )
