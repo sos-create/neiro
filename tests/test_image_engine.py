@@ -124,10 +124,12 @@ def test_masked_edit_blends_only_the_selected_source_region():
     assert "tensor::gaussian_blur" in MASKED_IMG2IMG_DGL
     assert "blend_mask = feathered" in MASKED_IMG2IMG_DGL
     assert "tensor::lerp(pixels, image::to_f32(generated, channels = 3), blend_mask)" in MASKED_IMG2IMG_DGL
+    assert "image::save(output_path, image::to_u8(result))" in MASKED_IMG2IMG_DGL
     assert "controlnet::load(controlnet_path, family = \"sd1\", wtype = \"q4_K\")" in POSE_TXT2IMG_DGL
     assert "controlnet::apply" in POSE_TXT2IMG_DGL
     assert "controlnet::apply" in POSE_MASKED_IMG2IMG_DGL
     assert "tensor::lerp(pixels, image::to_f32(generated, channels = 3), blend_mask)" in POSE_MASKED_IMG2IMG_DGL
+    assert "image::save(output_path, image::to_u8(result))" in POSE_MASKED_IMG2IMG_DGL
     assert "controlnet::load(controlnet_path, family = \"sd1\", wtype = \"q4_K\")" in POSE_TXT2IMG_DGL
     assert "controlnet::apply" in POSE_TXT2IMG_DGL
     assert "controlnet::apply" in POSE_MASKED_IMG2IMG_DGL
