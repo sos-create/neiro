@@ -17,6 +17,7 @@ if hasattr(sys.stderr, "reconfigure"):
     sys.stderr.reconfigure(encoding="utf-8", errors="replace")
 
 from neiro.engines import LocalLLM, MODEL_FILENAME
+from neiro.translator import OfflinePromptTranslator, TRANSLATOR_DIRNAME
 from neiro.image_tools import (
     ImageEngine,
     IMG2IMG_DGL,
@@ -135,19 +136,29 @@ def main() -> None:
             if not reply.strip():
                 raise RuntimeError("Qwen3 returned an empty response")
             russian_request = "Изобрази совершеннолетнюю женщину в аниме-стиле без одежды, в нейтральной позе."
-            translation = llm.translate_image_prompt(
+            translation = OfflinePromptTranslator(
+                model_dir=MODELS / TRANSLATOR_DIRNAME
+            ).translate(
                 russian_request,
                 lambda message: print(f"[translation] {message}"),
             )
-            if any("\u0400" <= char <= "\u04ff" for char in translation):
-                raise RuntimeError(f"Translator left Russian text in its output: {translation}")
+            if any("\\u0400" <= char <= "\\u04ff" for char in translation):
+                raise RuntimeError(f"Opus-MT left Russian text in its output: {translation}")
             translation_lower = translation.casefold()
-            if "nude" not in translation_lower and "no clothes" not in translation_lower:
-                raise RuntimeError(f"Translator censored or omitted the requested clothing removal: {translation}")
+            has_nudity_intent = (
+                "nude" in translation_lower
+                or "naked" in translation_lower
+                or "unclothed" in translation_lower
+                or ("without" in translation_lower and "clothes" in translation_lower)
+                or "no clothes" in translation_lower
+            )
+            if not has_nudity_intent:
+                raise RuntimeError(f"Opus-MT omitted the requested clothing removal: {translation}")
+            if "teen" in translation_lower or "minor" in translation_lower:
+                raise RuntimeError(f"Opus-MT introduced an unintended age tag: {translation}")
             translated = preserve_russian_image_intent(russian_request, translation).casefold()
             if not all(token in translated for token in ("adult", "nude", "no clothes")):
-                raise RuntimeError(f"Russian intent adapter lost the request: {translated}")
-            print(f"[text] inference and Russian intent adapter OK: {reply[:60]}")
+                raise RuntimeError(f"Russian intent adapter lost the request: {translated}")            print(f"[text] inference and Russian intent adapter OK: {reply[:60]}")
         finally:
             llm.stop()
         if llm.process is not None:
@@ -300,7 +311,7 @@ def main() -> None:
             raise RuntimeError("OpenPose skeleton rendering failed")
         print("[pose] Russian intent selection and OpenPose map rendering OK")
 
-    print("Neiro fast smoke passed: Qwen3, Hassaku CPU render, ControlNet load, mask blend, SCHP, and OpenPose.")
+    print("Neiro fast smoke passed: Qwen3 chat, Opus-MT translation, Hassaku CPU render, ControlNet load, mask blend, SCHP, and OpenPose.")
 
 
 if __name__ == "__main__":
