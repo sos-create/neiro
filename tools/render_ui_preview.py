@@ -17,9 +17,9 @@ from neiro.ui import ImageDialog
 def main() -> None:
     output = ROOT / "artifacts" / "ui"
     output.mkdir(parents=True, exist_ok=True)
-    app = QApplication.instance() or QApplication(["Neiro-Anima-preview"])
+    app = QApplication.instance() or QApplication(["Neiro-Anima-Aesthetic-preview"])
     window = ImageDialog(None)
-    window.setWindowTitle("Neiro — Anima Turbo • генератор изображений")
+    window.setWindowTitle("Neiro — Anima Aesthetic 1.1 • генератор изображений")
     window.setWindowFlags(window.windowFlags() | Qt.WindowType.Window)
     window.resize(1180, 760)
     window.show()
@@ -36,7 +36,7 @@ def main() -> None:
     print(f"UI font selected: {window._cyrillic_font}; Latin and Cyrillic glyph checks passed.")
     if not window.grab().save(str(output / "neiro-main-window.png")):
         raise RuntimeError("Не удалось сохранить скриншот главного окна генератора.")
-    print("Anima generator main window preview rendered.")
+    print("Anima Aesthetic generator main window preview rendered.")
     window.close()
     app.processEvents()
 
