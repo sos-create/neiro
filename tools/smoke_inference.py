@@ -118,8 +118,8 @@ def main() -> None:
         image_module.MODELS_DIR = work / "user-models"
         vision_module.MODELS_DIR = image_module.MODELS_DIR
 
-        # A compact text-model startup + Russian intent check. Shut the service
-        # down before image inference so both models never occupy RAM together.
+        # Test the chat model first, then terminate it before loading the MT model.
+        # This mirrors the desktop app and prevents simultaneous heavyweight models.
         llm = LocalLLM()
         llm.default_model_path = text_model
         llm.model_path = text_model
@@ -135,35 +135,36 @@ def main() -> None:
             )
             if not reply.strip():
                 raise RuntimeError("Qwen3 returned an empty response")
-            russian_request = "Изобрази совершеннолетнюю женщину в аниме-стиле без одежды, в нейтральной позе."
-            translation = OfflinePromptTranslator(
-                model_dir=MODELS / TRANSLATOR_DIRNAME
-            ).translate(
-                russian_request,
-                lambda message: print(f"[translation] {message}"),
-            )
-            if any("\\u0400" <= char <= "\\u04ff" for char in translation):
-                raise RuntimeError(f"Opus-MT left Russian text in its output: {translation}")
-            translation_lower = translation.casefold()
-            has_nudity_intent = (
-                "nude" in translation_lower
-                or "naked" in translation_lower
-                or "unclothed" in translation_lower
-                or ("without" in translation_lower and "clothes" in translation_lower)
-                or "no clothes" in translation_lower
-            )
-            if not has_nudity_intent:
-                raise RuntimeError(f"Opus-MT omitted the requested clothing removal: {translation}")
-            if "teen" in translation_lower or "minor" in translation_lower:
-                raise RuntimeError(f"Opus-MT introduced an unintended age tag: {translation}")
-            translated = preserve_russian_image_intent(russian_request, translation).casefold()
-            if not all(token in translated for token in ("adult", "nude", "no clothes")):
-                raise RuntimeError(f"Russian intent adapter lost the request: {translated}")
-            print(f"[text] inference and Russian intent adapter OK: {reply[:60]}")
         finally:
             llm.stop()
         if llm.process is not None:
             raise RuntimeError("llama-server did not stop after the text smoke test")
+
+        russian_request = "Изобрази совершеннолетнюю женщину в аниме-стиле без одежды, в нейтральной позе."
+        translation = OfflinePromptTranslator(
+            model_dir=MODELS / TRANSLATOR_DIRNAME
+        ).translate(
+            russian_request,
+            lambda message: print(f"[translation] {message}"),
+        )
+        if any(chr(0x0400) <= char <= chr(0x04ff) for char in translation):
+            raise RuntimeError(f"Opus-MT left Russian text in its output: {translation}")
+        translation_lower = translation.casefold()
+        has_nudity_intent = (
+            "nude" in translation_lower
+            or "naked" in translation_lower
+            or "unclothed" in translation_lower
+            or ("without" in translation_lower and "clothes" in translation_lower)
+            or "no clothes" in translation_lower
+        )
+        if not has_nudity_intent:
+            raise RuntimeError(f"Opus-MT omitted the requested clothing removal: {translation}")
+        if "teen" in translation_lower or "minor" in translation_lower:
+            raise RuntimeError(f"Opus-MT introduced an unintended age tag: {translation}")
+        translated = preserve_russian_image_intent(russian_request, translation).casefold()
+        if not all(token in translated for token in ("adult", "nude", "no clothes")):
+            raise RuntimeError(f"Russian intent adapter lost the request: {translated}")
+        print(f"[text] Qwen3 chat and Opus-MT translation OK: {reply[:60]}")
 
         engine = ImageEngine()
         engine.model_path = image_model
