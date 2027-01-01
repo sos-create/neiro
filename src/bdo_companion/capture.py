@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import threading
 import time
+from contextlib import suppress
 from dataclasses import dataclass
 from typing import Any, Callable, Protocol
 
@@ -62,12 +63,9 @@ class _DxcamSource:
 
     def close(self) -> None:
         if self.camera is not None:
-            try:
+            with suppress(Exception):
                 self.camera.stop()
-            except Exception:
-                pass
-            finally:
-                self.camera = None
+            self.camera = None
 
 
 class _MssSource:
@@ -194,7 +192,7 @@ class ScreenCaptureService:
         try:
             dx_source.open()
             return dx_source
-        except Exception:
+        except Exception:  # noqa: BLE001 - any DXGI failure should try the safe MSS fallback
             dx_source.close()
 
         mss_source = _MssSource(self.settings.monitor_index)
@@ -231,12 +229,10 @@ class ScreenCaptureService:
                 if remaining > 0:
                     self._stop_event.wait(remaining)
 
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - report worker failures to the UI boundary
             if self._on_error is not None:
                 self._on_error(str(exc))
         finally:
             if source is not None:
-                try:
+                with suppress(Exception):
                     source.close()
-                except Exception:
-                    pass
