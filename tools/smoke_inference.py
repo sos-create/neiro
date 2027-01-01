@@ -50,7 +50,7 @@ def run_checked(args: list[str], cwd: Path, label: str, timeout: int = 300) -> s
 
 def validate_png(path: Path, label: str) -> tuple[int, int]:
     data = path.read_bytes()
-    if len(data) < 24 or data[:8] != b"\\x89PNG\\r\\n\\x1a\\n":
+    if len(data) < 24 or data[:8] != bytes([137, 80, 78, 71, 13, 10, 26, 10]):
         raise RuntimeError(f"{label} did not create a valid PNG")
     width, height = struct.unpack(">II", data[16:24])
     if not width or not height or max(width, height) > 512:
