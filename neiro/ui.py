@@ -129,9 +129,11 @@ class ImageDialog(QDialog):
         self.preview.setObjectName("preview")
         root.addWidget(self.preview, 1)
 
-        self.status = QLabel("Hassaku v1.2 и CPU-движок уже установлены."
-                             if self.engine._model_is_ready() and self.engine._find_cli()
-                             else "Hassaku v1.2 загрузится после нажатия кнопки подготовки.")
+        self.status = QLabel(
+            f"{self.engine.model_name} и CPU-движок уже установлены."
+            if self.engine._model_is_ready() and self.engine._find_cli()
+            else f"Для генерации подготовь выбранную модель {self.engine.model_name}."
+        )
         self.status.setWordWrap(True)
         self.status.setObjectName("muted")
         root.addWidget(self.status)
@@ -161,6 +163,9 @@ class ImageDialog(QDialog):
         if self.engine._model_is_ready() and self.engine._find_cli():
             self.prepare_button.setText(f"{info['name']} установлена")
             self.prepare_button.setEnabled(False)
+        elif self.engine._model_is_ready():
+            self.prepare_button.setText("Подготовить CPU-движок")
+            self.prepare_button.setEnabled(True)
         else:
             self.prepare_button.setText(f"Скачать {info['name']} ({info['size']})")
             self.prepare_button.setEnabled(True)
@@ -241,26 +246,24 @@ class ImageDialog(QDialog):
         def task(report):
             generation_prompt = prompt
             has_cyrillic = any("\u0400" <= char <= "\u04ff" for char in prompt)
-            if self.text_engine and has_cyrillic:
+            if major_edit:
+                report("Запрошено крупное изменение исходника: сила изменения повышена до 0.82.")
+            if has_cyrillic:
+                if not self.text_engine:
+                    raise RuntimeError("Для русскоязычных запросов нужен локальный переводчик Qwen3.")
+                report("Qwen3 переводит русский запрос в английские Danbooru-теги…")
                 try:
-                    report("Qwen3 переводит русский запрос в подробный anime-промпт…")
                     translated = self.text_engine.chat(
                         [
-                            {
-                                "role": "system",
-                                "content": (
-                                    IMAGE_PROMPT_TRANSLATION_SYSTEM_PROMPT
-                                ),
-                            },
+                            {"role": "system", "content": IMAGE_PROMPT_TRANSLATION_SYSTEM_PROMPT},
                             {"role": "user", "content": prompt},
                         ],
                         report,
                     ).strip()
-                    if translated:
-                        generation_prompt = translated
-                        report("Описание переведено; освобождаю RAM перед генерацией…")
-                except Exception:
-                    report("Автоперевод недоступен; использую исходное описание.")
+                    if not translated:
+                        raise RuntimeError("Qwen3 вернула пустой перевод.")
+                    generation_prompt = translated
+                    report("Перевод готов; освобождаю RAM перед запуском генератора…")
                 finally:
                     self.text_engine.stop()
             elif self.text_engine:
@@ -269,6 +272,8 @@ class ImageDialog(QDialog):
 
             if self.engine._find_cli() is None:
                 self.engine.download_runtime(report)
+            if not self.engine._model_is_ready():
+                self.engine.download_model(report)
             return self.engine.generate(
                 generation_prompt,
                 source_image=source_image,
