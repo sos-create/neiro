@@ -65,7 +65,7 @@ Included files:
 - Qwen Image VAE F16 image decoder.
 
 These GGUF files are conversions of other people's work. They are not official
-releases and are not endorsed by CircleStone Labs, the Turbo LoRA author, or NVIDIA.
+releases and are not endorsed by CircleStone Labs or NVIDIA.
 The Anima Aesthetic model and its derivatives are subject to the CircleStone Labs
 Non-Commercial License v1.2. As a derivative of NVIDIA Cosmos-Predict2, Anima is
 also subject to the NVIDIA Open Model License Agreement. The non-commercial
