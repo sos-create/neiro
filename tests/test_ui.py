@@ -21,7 +21,7 @@ def test_generator_is_the_main_window_and_understands_russian_prompt(qapp, tmp_p
     assert window.isVisible()
     assert window.prompt.isVisible()
     assert window.generate_button.isVisible()
-    assert "Anima Turbo" in window.windowTitle()
+    assert "Anima Aesthetic" in window.windowTitle()
     assert window.prompt.placeholderText().find("по-русски") >= 0
     assert not hasattr(window, "model_combo")
     assert not hasattr(window, "text_engine")
@@ -29,6 +29,8 @@ def test_generator_is_the_main_window_and_understands_russian_prompt(qapp, tmp_p
     assert not hasattr(window, "prepare_button")
     assert "6 ГБ" in window.ram_label.text()
     assert "лимит процесса" in window.ram_label.text()
+    assert window.steps.value() == 20
+    assert window.steps.maximum() == 30
     assert not hasattr(window, "negative_prompt")
 
     assert window._cyrillic_font
