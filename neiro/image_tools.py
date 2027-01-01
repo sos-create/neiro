@@ -244,7 +244,7 @@ fn slice_sigmas_by_strength(sigmas, strength) {
 }
 fn main() {
     input_image = image::load(input_image_path)
-    mask_image = image::load(mask_image_path)
+    mask_image = image::load(mask_image_path, channels = 3)
     shape = tensor::shape(input_image)
     width = shape[1]
     height = shape[2]
