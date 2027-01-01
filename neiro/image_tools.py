@@ -244,7 +244,7 @@ _NSFW_TERMS = re.compile(
 )
 _HENTAI_TERMS = re.compile(r"(?:\bhentai\b|хентай)", re.IGNORECASE)
 _MINOR_TERMS = re.compile(
-    r"(?:\bunderage\b|\bminor\b|\bchild(?:ren)?\b|\bkid\b|"
+    r"(?:\bunderage\b|\bminor\b|\bchild(?:ren)?\b|\bkid\b|\bboys?\b|"
     r"\bloli\b|\bshota\b|\bteen\w*|\bpreteen\w*|\bschoolgirl\b|"
     r"\bschoolboy\b|\byoung\s+(?:girl|boy|child)\b|\blittle\s+(?:girl|boy|child)\b|несовершеннолетн\w*|малолетн\w*|детск\w*|"
     r"реб[её]нок|девочк\w*|мальчик\w*|школьниц\w*|школьник\w*|подрост\w*|"
