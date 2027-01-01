@@ -229,6 +229,7 @@ class LocalLLM:
         messages: list[dict[str, str]],
         progress: Progress | None = None,
         max_tokens: int = LLM_MAX_OUTPUT_TOKENS,
+        disable_thinking: bool = False,
     ) -> str:
         self.start(progress)
         payload = {
@@ -240,6 +241,13 @@ class LocalLLM:
             "max_tokens": max(64, min(int(max_tokens), 1024)),
             "stream": False,
         }
+        if disable_thinking:
+            # llama.cpp supports per-request template kwargs, so ordinary chat can
+            # retain its normal thinking mode while short translation turns do not.
+            payload["chat_template_kwargs"] = {"enable_thinking": False}
+            payload["reasoning_effort"] = "none"
+            payload["temperature"] = 0.7
+            payload["top_p"] = 0.8
         try:
             response = requests.post(
                 f"{SERVER_URL}/v1/chat/completions",
@@ -247,7 +255,24 @@ class LocalLLM:
             )
             response.raise_for_status()
             data = response.json()
-            return str(data["choices"][0]["message"]["content"]).strip()
+            choice = (data.get("choices") or [{}])[0]
+            message = choice.get("message") or {}
+            content = message.get("content")
+            if isinstance(content, list):
+                content = " ".join(
+                    str(part.get("text", "")) for part in content
+                    if isinstance(part, dict) and part.get("type") == "text"
+                )
+            if not isinstance(content, str) or not content.strip():
+                reasoning = message.get("reasoning_content")
+                usage = data.get("usage") or {}
+                raise RuntimeError(
+                    "Локальная модель вернула пустое поле content "
+                    f"(finish_reason={choice.get('finish_reason')!r}, "
+                    f"reasoning_content={'есть' if reasoning else 'нет'}, "
+                    f"completion_tokens={usage.get('completion_tokens', 'неизвестно')})."
+                )
+            return content.strip()
         except (requests.RequestException, KeyError, IndexError, ValueError) as exc:
             detail = ""
             if isinstance(exc, requests.HTTPError) and exc.response is not None:
@@ -268,16 +293,17 @@ class LocalLLM:
             "background unless the user asks to change them. For sexual content, only describe "
             "unambiguously adult characters. Output only English tags, no explanation."
         )
-        # /no_think prevents Qwen3 from spending the small generation budget on reasoning.
-        # Only this system instruction and the current prompt are sent; no chat history is reused.
+        # One fresh user message per translation; no prior chat turns or history are sent.
         messages = [
-            {"role": "system", "content": "/no_think\n" + system},
-            {"role": "user", "content": "/no_think\n" + text},
+            {"role": "system", "content": system},
+            {"role": "user", "content": text + " /no_think"},
         ]
         last_error: Exception | None = None
         for attempt in range(2):
             try:
-                translated = self.chat(messages, progress, max_tokens=512).strip()
+                translated = self.chat(
+                    messages, progress, max_tokens=512, disable_thinking=True
+                ).strip()
                 if translated:
                     return translated
                 last_error = RuntimeError("Qwen3 вернула пустой перевод.")
