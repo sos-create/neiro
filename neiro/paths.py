@@ -22,7 +22,7 @@ def _registry_workspace() -> Path | None:
         return None
     try:
         import winreg
-        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\\Neiro") as key:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Neiro") as key:
             value, _ = winreg.QueryValueEx(key, "Workspace")
         return Path(value).expanduser().resolve()
     except (OSError, ValueError, TypeError):
@@ -79,7 +79,7 @@ def set_data_dir(path: str | Path) -> Path:
     if os.name == "nt":
         try:
             import winreg
-            with winreg.CreateKey(winreg.HKEY_CURRENT_USER, r"Software\\Neiro") as key:
+            with winreg.CreateKey(winreg.HKEY_CURRENT_USER, r"Software\Neiro") as key:
                 winreg.SetValueEx(key, "Workspace", 0, winreg.REG_SZ, str(target))
         except OSError as exc:
             raise OSError(f"Не удалось сохранить папку Neiro в настройках Windows: {exc}") from exc
