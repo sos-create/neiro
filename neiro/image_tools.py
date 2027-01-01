@@ -24,17 +24,15 @@ SD_URL = (
 )
 SD_SHA256 = "3e33a8c40f7527dcf2a9e0942f44df200529badc1ba7e747c3bc023dcd7e4be0"
 
-# One versatile SD 1.5 checkpoint for photorealistic images, illustration and anime.
-# SHA256 is checked on every download; the published file is 2.13 GB.
-SD_MODEL_NAME = "DreamShaper 8"
-SD_MODEL_REPO = "Lykon/DreamShaper"
-SD_MODEL_FILENAME = "DreamShaper_8_pruned.safetensors"
-SD_MODEL_URL = (
-    "https://huggingface.co/Lykon/DreamShaper/resolve/main/"
-    f"{SD_MODEL_FILENAME}"
-)
-SD_MODEL_SHA256 = "879db523c30d3b9017143d56705015e15a2cb5628762c11d086fed9538abd7fd"
-SD_MODEL_DIRNAME = "dreamshaper-8"
+# Anime-focused SD 1.5 checkpoint selected for anime illustration.
+# The upstream creator release is Civitai model 2583, version 62528.
+# SHA256 is pinned to the published Hassaku v1.2 checkpoint.
+SD_MODEL_NAME = "Hassaku v1.2"
+SD_MODEL_REPO = "Ikena/Hassaku (Civitai model 2583, version 62528)"
+SD_MODEL_FILENAME = "hassakuV1_2.safetensors"
+SD_MODEL_URL = "https://civitai.com/api/download/models/62528"
+SD_MODEL_SHA256 = "d3cd6ac55ae99c4848af5bde90b47306b17ee0a3a7b1aff4a7187284d3cdbf0e"
+SD_MODEL_DIRNAME = "hassaku-v1.2"
 
 # Conservative CPU profile. The user prefers quality over very fast drafts.
 MAX_IMAGE_SIDE = 512
@@ -54,7 +52,7 @@ DEFAULT_NEGATIVE_PROMPT = (
 
 TXT2IMG_DGL = r'''
 var {
-    model_path = "DreamShaper_8_pruned.safetensors"
+    model_path = "hassakuV1_2.safetensors"
     output_path = "output/neiro_%05d.png"
     prompt = "a detailed fantasy illustration"
     negative_prompt = "worst quality, low quality, blurry, bad anatomy, bad hands, extra fingers, watermark"
@@ -89,7 +87,7 @@ fn main() {
 
 IMG2IMG_DGL = r'''
 var {
-    model_path = "DreamShaper_8_pruned.safetensors"
+    model_path = "hassakuV1_2.safetensors"
     input_image_path = "input.png"
     output_path = "output/neiro_edit_%05d.png"
     prompt = "preserve the character identity, face, hairstyle, pose and composition"
@@ -188,7 +186,7 @@ def prepare_source_image(source: str | Path) -> tuple[Path, bool]:
 
 
 class ImageEngine:
-    """Single local DreamShaper 8 model for photorealism, art and anime."""
+    """Single local Hassaku v1.2 model for photorealism, art and anime."""
 
     def __init__(self):
         bundled_model = BUNDLED_MODELS_DIR / "checkpoints" / SD_MODEL_FILENAME
@@ -232,16 +230,16 @@ class ImageEngine:
         if self._model_is_ready():
             return
         if progress:
-            progress("Скачивание единственной модели DreamShaper 8 (~2,13 ГБ)…")
+            progress("Скачивание единственной модели Hassaku v1.2 (~2,13 ГБ)…")
         _download(SD_MODEL_URL, self.model_path, SD_MODEL_SHA256, progress)
         if not self.model_path.is_file():
-            raise RuntimeError("DreamShaper 8 не скачалась полностью.")
+            raise RuntimeError("Hassaku v1.2 не скачалась полностью.")
         if progress:
-            progress("DreamShaper 8 загружена и проверена по SHA256.")
+            progress("Hassaku v1.2 загружена и проверена по SHA256.")
 
     def active_model(self) -> Path:
         if not self._model_is_ready():
-            raise RuntimeError("Сначала скачай DreamShaper 8.")
+            raise RuntimeError("Сначала скачай Hassaku v1.2.")
         return self.model_path
 
     def prepare(self, progress: Progress | None = None) -> None:
@@ -280,7 +278,7 @@ class ImageEngine:
         try:
             args = [
                 str(cli), "-M", "dgl", "--script", str(script),
-                "--threads", str(IMAGE_CPU_THREADS), "--max-ram", "3.5", "--disable-prefetch",
+                "--threads", str(IMAGE_CPU_THREADS), "--max-ram", "3.5", "--disable-prefetch", "--clip-skip", "2",
                 "--dgl-arg", f"model_path={model.as_posix()}",
                 "--dgl-arg", f"output_path={output_pattern}",
                 "--dgl-arg", f"prompt={prompt}",
@@ -301,7 +299,7 @@ class ImageEngine:
             if progress:
                 task = "редактирование" if source_image else "генерация"
                 progress(
-                    f"{task.capitalize()} DreamShaper 8 на CPU: до 512×512, {effective_steps} шагов, "
+                    f"{task.capitalize()} Hassaku v1.2 на CPU: до 512×512, {effective_steps} шагов, "
                     "Q4_K U-Net / Q8_0 текстовый энкодер. На N150 генерация может занять 10–15 минут или дольше…"
                 )
             completed = subprocess.run(
