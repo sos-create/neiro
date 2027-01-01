@@ -106,6 +106,18 @@ def main() -> None:
         image_engine.model_path = MODELS / "checkpoints" / SD_MODEL_FILENAME
         image_engine.runtime_dir = RUNTIME / "stable-diffusion"
 
+        # Keep the CI integration run representative but bounded on hosted CPU.
+        # The shipped application still defaults to 512x512; only this smoke
+        # test uses 256x256 and the minimum supported 15 denoising steps.
+        image_module.TXT2IMG_DGL = (
+            image_module.TXT2IMG_DGL.replace("width = 512", "width = 256")
+            .replace("height = 512", "height = 256")
+        )
+        image_module.POSE_TXT2IMG_DGL = (
+            image_module.POSE_TXT2IMG_DGL.replace("width = 512", "width = 256")
+            .replace("height = 512", "height = 256")
+        )
+
         # Validate both DGL programs before loading image weights. This catches
         # parser/scope/API mistakes separately from actual CPU inference.
         cli = image_engine._find_cli()
@@ -135,7 +147,7 @@ def main() -> None:
 
         image = image_engine.generate(
             "a single red apple on a plain light background, detailed studio photograph",
-            steps=25,
+            steps=15,
             progress=lambda message: print(f"[image] {message}"),
         )
         payload = image.read_bytes()
@@ -172,7 +184,7 @@ def main() -> None:
             "keep the same apple, shape and composition; make the studio light softer",
             source_image=image,
             strength=0.25,
-            steps=25,
+            steps=15,
             progress=lambda message: print(f"[edit] {message}"),
         )
         edited_payload = edited.read_bytes()
@@ -198,7 +210,7 @@ def main() -> None:
             source_image=image,
             mask_image=mask_path,
             strength=0.80,
-            steps=25,
+            steps=15,
             progress=lambda message: print(f"[masked edit] {message}"),
         )
         masked_payload = masked_edit.read_bytes()
@@ -214,6 +226,28 @@ def main() -> None:
                 raise RuntimeError(f"Unmasked source pixel changed at ({x}, {y})")
         print(f"[masked edit] inference OK; unmasked corners are pixel-identical: {masked_width}x{masked_height}")
 
+        # Exercise the actual ControlNet + mask path on CPU (not merely DGL parsing).
+        pose_edited = image_engine.generate(
+            "same adult character, natural elegant pose, preserve face and hairstyle",
+            source_image=image,
+            mask_image=mask_path,
+            pose_image=pose_file,
+            strength=0.82,
+            steps=15,
+            progress=lambda message: print(f"[pose edit] {message}"),
+        )
+        pose_payload = pose_edited.read_bytes()
+        if len(pose_payload) < 24 or pose_payload[:8] != b"\x89PNG\r\n\x1a\n":
+            raise RuntimeError("Pose-controlled masked edit did not produce a valid PNG")
+        pose_width, pose_height = struct.unpack(">II", pose_payload[16:24])
+        if max(pose_width, pose_height) > 512:
+            raise RuntimeError(f"Pose edit exceeds the 512px resource cap: {pose_width}x{pose_height}")
+        pose_source_check = QImage(str(image))
+        pose_result_check = QImage(str(pose_edited))
+        for x, y in ((4, 4), (width - 5, 4), (4, height - 5), (width - 5, height - 5)):
+            if pose_source_check.pixelColor(x, y) != pose_result_check.pixelColor(x, y):
+                raise RuntimeError(f"Pose edit changed an unmasked source pixel at ({x}, {y})")
+        print(f"[pose edit] ControlNet + mask inference OK; exterior pixels preserved: {pose_width}x{pose_height}")
 
         # Download and run the second selectable checkpoint. Verify the actual
         # weights and CPU inference, not just its UI metadata.
@@ -223,7 +257,7 @@ def main() -> None:
         aom_image = image_engine.generate(
             "masterpiece, best quality, anime illustration, 1girl, adult woman, nude, "
             "nsfw, full body, standing, neutral pose, simple background",
-            steps=25,
+            steps=15,
             progress=lambda message: print(f"[AOM3A1] {message}"),
         )
         aom_payload = aom_image.read_bytes()
