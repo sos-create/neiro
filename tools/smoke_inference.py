@@ -62,6 +62,14 @@ def run_checked(args: list[str], cwd: Path, label: str, timeout: int = 180) -> s
     return completed.stdout + "\n" + completed.stderr
 
 
+def sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(4 * 1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
 def validate_png(path: Path, label: str) -> tuple[int, int]:
     payload = path.read_bytes()
     if len(payload) < 24 or payload[:8] != b"\x89PNG\r\n\x1a\n":
@@ -91,7 +99,7 @@ def main() -> None:
 
     # Fast integrity checks; the optional second anime checkpoint is downloaded
     # only when the user selects it, not as a prerequisite to installing Neiro.
-    if hashlib.sha256(controlnet.read_bytes()).hexdigest() != CONTROLNET_MODEL_SHA256:
+    if sha256_file(controlnet) != CONTROLNET_MODEL_SHA256:
         raise RuntimeError("Bundled OpenPose checkpoint SHA256 mismatch")
     if len(AOM3A1_MODEL_SHA256) != 64 or not AOM3A1_MODEL_FILENAME.endswith(".safetensors"):
         raise RuntimeError("Optional AOM3A1 model metadata is invalid")
@@ -149,6 +157,7 @@ def main() -> None:
         engine = ImageEngine()
         engine.model_path = image_model
         engine.runtime_dir = sd_runtime
+        engine.controlnet_path = controlnet
         cli = engine._find_cli()
         if cli is None:
             raise RuntimeError("Bundled sd-cli.exe is missing")
