@@ -1,5 +1,5 @@
 #define MyAppName "Neiro"
-#define MyAppVersion "1.2.0"
+#define MyAppVersion "1.2.1"
 #define MyAppPublisher "Neiro"
 #define MyAppExeName "Neiro.exe"
 
@@ -31,9 +31,17 @@ Name: "russian"; MessagesFile: "compiler:Languages\Russian.isl"
 Name: "desktopicon"; Description: "Создать ярлык на рабочем столе"; GroupDescription: "Дополнительные ярлыки:"; Flags: unchecked
 
 [InstallDelete]
-; Replace the obsolete model/runtime bundle during upgrade. Preserve Neiro-Data.
+; Remove all old bundled neural models and CPU runtimes before copying the new single-model bundle.
 Type: filesandordirs; Name: "{app}\models"
 Type: filesandordirs; Name: "{app}\runtime"
+; Remove old downloaded models and disposable caches from the previously selected Neiro workspace.
+; Generated images and user attachments are deliberately preserved.
+Type: filesandordirs; Name: "{code:GetWorkspacePath}\models"
+Type: filesandordirs; Name: "{code:GetWorkspacePath}\runtime"
+Type: filesandordirs; Name: "{code:GetWorkspacePath}\cache"
+Type: filesandordirs; Name: "{code:GetWorkspacePath}\source-cache"
+Type: files; Name: "{code:GetWorkspacePath}\*.dgl"
+Type: files; Name: "{code:GetWorkspacePath}\neiro-sd-*.log"
 
 [Files]
 Source: "..\dist\Neiro.exe"; DestDir: "{app}"; Flags: ignoreversion
@@ -45,3 +53,43 @@ Name: "{autodesktop}\Neiro"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopic
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "Запустить Neiro"; Flags: nowait postinstall skipifsilent
+
+[Code]
+function IsSafeWorkspacePath(const Candidate: string): Boolean;
+var
+  ExpandedPath: string;
+  DriveRoot: string;
+begin
+  Result := False;
+  if Trim(Candidate) = '' then
+    Exit;
+
+  ExpandedPath := RemoveBackslashUnlessRoot(ExpandFileName(Candidate));
+  DriveRoot := ExtractFileDrive(ExpandedPath) + '\';
+
+  { Never recursively delete from a drive root, Windows folders, the user profile, or the app root. }
+  if CompareText(ExpandedPath, DriveRoot) = 0 then
+    Exit;
+  if CompareText(ExpandedPath, RemoveBackslashUnlessRoot(ExpandConstant('{app}'))) = 0 then
+    Exit;
+  if CompareText(ExpandedPath, RemoveBackslashUnlessRoot(GetWindowsDir())) = 0 then
+    Exit;
+  if CompareText(ExpandedPath, RemoveBackslashUnlessRoot(GetSystemDir())) = 0 then
+    Exit;
+  if CompareText(ExpandedPath, RemoveBackslashUnlessRoot(ExpandConstant('{userprofile}'))) = 0 then
+    Exit;
+
+  Result := True;
+end;
+
+function GetWorkspacePath(Param: string): string;
+var
+  Candidate: string;
+begin
+  Candidate := '';
+  if RegQueryStringValue(HKCU, 'Software\Neiro', 'Workspace', Candidate) and
+     IsSafeWorkspacePath(Candidate) then
+    Result := RemoveBackslashUnlessRoot(ExpandFileName(Candidate))
+  else
+    Result := ExpandConstant('{app}\Neiro-Data');
+end;
