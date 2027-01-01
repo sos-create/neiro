@@ -36,7 +36,7 @@ def test_translator_is_stateless_and_uses_cpu_int8(monkeypatch, tmp_path):
 
         def encode(self, text, out_type=str):
             assert out_type is str
-            return [text, "</s>"]
+            return [text]
 
         def decode(self, tokens):
             return f"English output {tokens[0]}"
