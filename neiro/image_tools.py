@@ -236,7 +236,9 @@ _NSFW_TERMS = re.compile(
     r"(?:\bhentai\b|\bnsfw\b|\bexplicit\b|\bnude\b|\bnudity\b|"
     r"\bnaked\b|\btopless\b|\bsex(?:ual)?\b|хентай|ню\b|"
     r"эрот\w*|порн\w*|обнаж\w*|гол(?:ая|ый|ое|ые|ым|ую|ой)|"
-    r"раздеть|раздет\w*|раздева\w*|снять\s+одежд\w*|без\s+одежды|секс\w*)",
+    r"раздеть|раздет\w*|раздева\w*|(?:снять|убрать|удалить)\s+(?:всю\s+)?одежд\w*|"
+    r"remove\s+(?:all\s+)?(?:clothes|clothing)|undress\w*|strip\s+(?:off\s+)?clothes|"
+    r"без\s+одежды|секс\w*)",
     re.IGNORECASE,
 )
 _HENTAI_TERMS = re.compile(r"(?:\bhentai\b|хентай)", re.IGNORECASE)
@@ -244,7 +246,7 @@ _MINOR_TERMS = re.compile(
     r"(?:\bunderage\b|\bminor\b|\bchild(?:ren)?\b|\bkid\b|"
     r"\bloli\b|\bshota\b|\bteen\w*|\bpreteen\w*|\bschoolgirl\b|"
     r"\bschoolboy\b|\byoung\s+(?:girl|boy|child)\b|\blittle\s+(?:girl|boy|child)\b|несовершеннолетн\w*|малолетн\w*|детск\w*|"
-    r"реб[её]нок|школьниц\w*|школьник\w*|подрост\w*|"
+    r"реб[её]нок|девочк\w*|мальчик\w*|школьниц\w*|школьник\w*|подрост\w*|"
     r"\b(?:[1-9]|1[0-7])(?:[- ]?(?:years?[- ]?old|yo|y/o))\b|"
     r"\b(?:[1-9]|1[0-7])(?:[- ]?летн\w*|[- ]+лет)\b|"
     r"\baged\s*(?:[1-9]|1[0-7])\b)",
