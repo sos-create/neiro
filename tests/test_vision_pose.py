@@ -8,6 +8,9 @@ from neiro.vision import (
     person_labels_to_edit_mask,
 )
 from neiro.pose import (
+    CONTROLNET_MODEL_FILENAME,
+    CONTROLNET_MODEL_SHA256,
+    CONTROLNET_MODEL_URL,
     POSE_PRESETS,
     is_pose_change_request,
     render_openpose_map,
@@ -78,3 +81,11 @@ def test_all_openpose_presets_render_valid_512_maps():
         assert not image.isNull()
         assert image.size() == QImage(512, 512, QImage.Format.Format_RGB32).size()
         assert image.pixelColor(261, 102) != QColor("black")
+
+
+def test_openpose_checkpoint_matches_stable_diffusion_cpp_expected_format():
+    assert CONTROLNET_MODEL_FILENAME == "control_openpose-fp16.safetensors"
+    assert CONTROLNET_MODEL_SHA256 == "337a30c5636697704370bd2413b43cebf1937abcdccc96f3525018ad5c220702"
+    assert CONTROLNET_MODEL_URL.endswith(
+        "/653355c3815dfe0a3749d591a62c06cc3407c079/control_openpose-fp16.safetensors"
+    )
