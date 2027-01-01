@@ -223,13 +223,12 @@ def run_in_memory_limited_job(
 
         # Keep process output in a temporary log, rather than a pipe that could
         # fill up while the child is producing verbose CPU inference messages.
-        with tempfile.NamedTemporaryFile(
+        log_file = tempfile.NamedTemporaryFile(
             prefix="neiro-sd-", suffix=".log", dir=str(cwd), delete=False
-        ) as stream:
-            log_path = stream.name
-            log_handle = msvcrt.get_osfhandle(stream.fileno())
-            os.set_handle_inheritable(log_handle, True)
-            log_file = stream
+        )
+        log_path = log_file.name
+        log_handle = msvcrt.get_osfhandle(log_file.fileno())
+        os.set_handle_inheritable(log_handle, True)
 
         nul_fd = os.open("NUL", os.O_RDONLY)
         nul_handle = msvcrt.get_osfhandle(nul_fd)
