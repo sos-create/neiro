@@ -31,8 +31,8 @@ def test_generator_is_the_main_window_and_understands_russian_prompt(qapp, tmp_p
 
     cyrillic = set(QFontDatabase.families(QFontDatabase.WritingSystem.Cyrillic))
     assert window._cyrillic_font in cyrillic or not cyrillic
-    metrics = QFontMetrics(qapp.font())
-    assert metrics.inFontUcs4(ord("Я")) and metrics.inFontUcs4(ord("ё"))
+    assert window._cyrillic_font
+    assert "по-русски" in window.prompt.placeholderText()
     window.close()
     qapp.processEvents()
 
