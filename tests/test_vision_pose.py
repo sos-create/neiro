@@ -16,14 +16,17 @@ from neiro.pose import (
 )
 
 
-def test_clothing_parser_preprocess_builds_finite_bgr_tensor():
+def test_clothing_parser_preprocess_matches_rgb_image_processor():
     image = QImage(320, 180, QImage.Format.Format_RGB32)
-    image.fill(QColor("white"))
+    image.fill(QColor(255, 0, 0))
     tensor = ClothingParser._preprocess(image)
 
     assert tensor.shape == (1, 3, 512, 512)
     assert tensor.dtype == np.float32
     assert np.isfinite(tensor).all()
+    assert np.isclose(tensor[0, 0, 0, 0], (1.0 - 0.406) / 0.225, atol=1e-4)
+    assert np.isclose(tensor[0, 1, 0, 0], (0.0 - 0.456) / 0.224, atol=1e-4)
+    assert np.isclose(tensor[0, 2, 0, 0], (0.0 - 0.485) / 0.229, atol=1e-4)
 
 
 def test_clothing_mask_selects_garments_but_excludes_hair_face_and_background():

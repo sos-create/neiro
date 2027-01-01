@@ -152,11 +152,11 @@ class ClothingParser:
         rgb = raw[: PARSER_INPUT_SIZE * PARSER_INPUT_SIZE * 3].reshape(
             PARSER_INPUT_SIZE, PARSER_INPUT_SIZE, 3
         ).astype(np.float32) / 255.0
-        # The SCHP processor expects OpenCV/BGR channel order.
-        bgr = rgb[:, :, ::-1]
+        # The published processor keeps RGB channel order and uses the
+        # BGR-indexed training statistics without reversing the input channels.
         mean = np.asarray([0.406, 0.456, 0.485], dtype=np.float32).reshape(1, 1, 3)
         std = np.asarray([0.225, 0.224, 0.229], dtype=np.float32).reshape(1, 1, 3)
-        values = (bgr - mean) / std
+        values = (rgb - mean) / std
         return np.transpose(values, (2, 0, 1))[None, ...].astype(np.float32)
 
     def label_map_with_confidence(self, source: QImage, progress: Progress | None = None):
