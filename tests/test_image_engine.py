@@ -241,6 +241,8 @@ def test_image_generation_respects_requested_low_step_count(monkeypatch, tmp_pat
     cli.write_bytes(b"cli")
     monkeypatch.setattr(engine, "_find_cli", lambda: cli)
     monkeypatch.setattr(module, "require_available_memory", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(module, "GENERATED_DIR", tmp_path / "generated")
+    monkeypatch.setattr(module, "DATA_DIR", tmp_path / "data")
 
     captured = {}
     def fake_run(args, **kwargs):
@@ -269,9 +271,12 @@ def test_image_generation_respects_requested_low_step_count(monkeypatch, tmp_pat
         return Result()
 
     monkeypatch.setattr(module.subprocess, "run", fake_run)
-    result = engine.generate("test", steps=1)
+    result = engine.generate("test", steps=1, allow_low_steps=True)
     assert captured["steps"] == "steps=1"
     assert result.is_file()
+
+    # Normal app calls keep the production floor of 15 steps.
+    assert "step_floor = 1 if allow_low_steps else 15" in module.inspect.getsource(module.ImageEngine.generate)
 
 
 def test_image_generation_stops_before_subprocess_when_ram_is_low(tmp_path, monkeypatch):
