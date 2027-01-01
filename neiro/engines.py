@@ -229,7 +229,6 @@ class LocalLLM:
         messages: list[dict[str, str]],
         progress: Progress | None = None,
         max_tokens: int = LLM_MAX_OUTPUT_TOKENS,
-        disable_thinking: bool = False,
     ) -> str:
         self.start(progress)
         payload = {
@@ -241,13 +240,6 @@ class LocalLLM:
             "max_tokens": max(64, min(int(max_tokens), 1024)),
             "stream": False,
         }
-        if disable_thinking:
-            # llama.cpp supports per-request template kwargs, so ordinary chat can
-            # retain its normal thinking mode while short translation turns do not.
-            payload["chat_template_kwargs"] = {"enable_thinking": False}
-            payload["reasoning_effort"] = "none"
-            payload["temperature"] = 0.7
-            payload["top_p"] = 0.8
         try:
             response = requests.post(
                 f"{SERVER_URL}/v1/chat/completions",
@@ -278,40 +270,6 @@ class LocalLLM:
             if isinstance(exc, requests.HTTPError) and exc.response is not None:
                 detail = f": {exc.response.text[:500]}"
             raise RuntimeError(f"Ошибка локальной модели: {exc}{detail}") from exc
-
-    def translate_image_prompt(self, source_text: str, progress: Progress | None = None) -> str:
-        """Translate exactly one image request in an isolated, non-reasoning Qwen3 turn."""
-        text = source_text.strip()
-        if not text:
-            raise ValueError("Пустой запрос для перевода.")
-        system = (
-            "/no_think\n" +
-            "Translate the user's complete request into concise, comma-separated Danbooru-style "
-            "tags. Preserve every requested visual detail, including adult nudity and explicit "
-            "adult sexual wording when present; do not censor, euphemize, omit, moralize, or add "
-            "unrequested details. Keep the character's identity, face, hair, pose, framing and "
-            "background unless the user asks to change them. For sexual content, only describe "
-            "unambiguously adult characters. Output only English tags, no explanation."
-        )
-        # One fresh user message per translation; no prior chat turns or history are sent.
-        messages = [
-            {"role": "system", "content": system},
-            {"role": "user", "content": text + " /no_think"},
-        ]
-        last_error: Exception | None = None
-        for attempt in range(2):
-            try:
-                translated = self.chat(
-                    messages, progress, max_tokens=512, disable_thinking=True
-                ).strip()
-                if translated:
-                    return translated
-                last_error = RuntimeError("Qwen3 вернула пустой перевод.")
-            except Exception as exc:
-                last_error = exc
-            if attempt == 0 and progress:
-                progress("Пустой ответ переводчика — повторяю перевод с чистым запросом…")
-        raise RuntimeError(f"Переводчик Qwen3 не вернул текст после двух попыток: {last_error}")
 
     def stop(self) -> None:
         if self.process and self.process.poll() is None:
