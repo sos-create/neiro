@@ -59,6 +59,7 @@ function IsSafeWorkspacePath(const Candidate: string): Boolean;
 var
   ExpandedPath: string;
   DriveRoot: string;
+  ProtectedPath: string;
 begin
   Result := False;
   if Trim(Candidate) = '' then
@@ -67,17 +68,40 @@ begin
   ExpandedPath := RemoveBackslashUnlessRoot(ExpandFileName(Candidate));
   DriveRoot := ExtractFileDrive(ExpandedPath) + '\';
 
-  { Never recursively delete from a drive root, Windows folders, the user profile, or the app root. }
+  { Never recursively delete from a drive root, Windows/system folders, the user profile, Program Files, or the app root. }
   if CompareText(ExpandedPath, DriveRoot) = 0 then
     Exit;
   if CompareText(ExpandedPath, RemoveBackslashUnlessRoot(ExpandConstant('{app}'))) = 0 then
     Exit;
-  if CompareText(ExpandedPath, RemoveBackslashUnlessRoot(GetWindowsDir())) = 0 then
+
+  ProtectedPath := RemoveBackslashUnlessRoot(ExpandConstant('{win}'));
+  if CompareText(ExpandedPath, ProtectedPath) = 0 then
     Exit;
-  if CompareText(ExpandedPath, RemoveBackslashUnlessRoot(GetSystemDir())) = 0 then
+  ProtectedPath := RemoveBackslashUnlessRoot(ExpandConstant('{sys}'));
+  if CompareText(ExpandedPath, ProtectedPath) = 0 then
     Exit;
-  if CompareText(ExpandedPath, RemoveBackslashUnlessRoot(ExpandConstant('{userprofile}'))) = 0 then
-    Exit;
+
+  ProtectedPath := GetEnv('USERPROFILE');
+  if ProtectedPath <> '' then
+    if CompareText(ExpandedPath, RemoveBackslashUnlessRoot(ExpandFileName(ProtectedPath))) = 0 then
+      Exit;
+
+  ProtectedPath := GetEnv('ProgramFiles');
+  if ProtectedPath <> '' then
+    if CompareText(ExpandedPath, RemoveBackslashUnlessRoot(ExpandFileName(ProtectedPath))) = 0 then
+      Exit;
+  ProtectedPath := GetEnv('ProgramFiles(x86)');
+  if ProtectedPath <> '' then
+    if CompareText(ExpandedPath, RemoveBackslashUnlessRoot(ExpandFileName(ProtectedPath))) = 0 then
+      Exit;
+  ProtectedPath := GetEnv('ProgramData');
+  if ProtectedPath <> '' then
+    if CompareText(ExpandedPath, RemoveBackslashUnlessRoot(ExpandFileName(ProtectedPath))) = 0 then
+      Exit;
+  ProtectedPath := GetEnv('PUBLIC');
+  if ProtectedPath <> '' then
+    if CompareText(ExpandedPath, RemoveBackslashUnlessRoot(ExpandFileName(ProtectedPath))) = 0 then
+      Exit;
 
   Result := True;
 end;
