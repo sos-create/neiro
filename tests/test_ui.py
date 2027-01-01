@@ -1,5 +1,5 @@
 import pytest
-from PySide6.QtGui import QFontDatabase, QFontMetrics, QImage
+from PySide6.QtGui import QFontMetrics, QImage
 from PySide6.QtWidgets import QApplication
 
 import neiro.ui as ui
@@ -29,9 +29,12 @@ def test_generator_is_the_main_window_and_understands_russian_prompt(qapp, tmp_p
     assert not hasattr(window, "prepare_button")
     assert "6 ГБ" in window.ram_label.text()
 
-    cyrillic = set(QFontDatabase.families(QFontDatabase.WritingSystem.Cyrillic))
-    assert window._cyrillic_font in cyrillic or not cyrillic
     assert window._cyrillic_font
+    metrics = QFontMetrics(window.prompt.font())
+    for character in "AaЯяЁё":
+        assert metrics.inFontUcs4(ord(character)), (
+            f"Selected UI font {window._cyrillic_font!r} cannot render {character!r}"
+        )
     assert "по-русски" in window.prompt.placeholderText()
     window.close()
     qapp.processEvents()
