@@ -12,7 +12,7 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import (
     QApplication, QDialog, QFileDialog, QHBoxLayout, QLabel, QMessageBox,
     QPushButton, QSlider, QTextEdit, QVBoxLayout, QWidget, QLineEdit,
-    QFrame, QSizePolicy,
+    QFrame, QSizePolicy, QSplitter,
 )
 
 from .image_tools import ImageEngine
