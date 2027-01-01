@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import errno
+import re
 import shutil
 import subprocess
 import time
@@ -34,35 +35,33 @@ SD_URL = (
 )
 SD_SHA256 = "3e33a8c40f7527dcf2a9e0942f44df200529badc1ba7e747c3bc023dcd7e4be0"
 
-# One integrated anime generator: Anima Turbo v1.2 plus its required native
-# Qwen3-0.6B text encoder and Qwen Image VAE. There is no separate translator,
-# chat model, segmentation network or pose-ControlNet in this generation path.
-ANIMA_MODEL_NAME = "Anima Turbo v1.2 Q4_K"
-ANIMA_MODEL_FILENAME = "anima-turbo-v1.2-Q4_K.gguf"
+# One integrated anime generator: Anima Aesthetic 1.1 Q4_K with its native
+# Qwen3-0.6B text encoder and Qwen Image VAE. No separate translator or chat model.
+# This non-Turbo checkpoint uses CFG guidance and understands Anima's nsfw/explicit tags.
+ANIMA_MODEL_NAME = "Anima Aesthetic 1.1 Q4_K"
+ANIMA_MODEL_FILENAME = "Anima-Aesthetic-1.1-Q4_K.gguf"
 ANIMA_MODEL_URL = (
-    "https://huggingface.co/Pentium95/Anima-Turbo-v1.2-GGUF/resolve/main/"
+    "https://huggingface.co/ifsin/Anima-Aesthetic/resolve/main/"
     + ANIMA_MODEL_FILENAME
 )
-ANIMA_MODEL_SHA256 = "c0dfdfe0b338e60efb6aa77ce3a61bef0c5cc0e388329c6947ee554b9b7a16a0"
-ANIMA_MODEL_BYTES = 1_440_000_000
+ANIMA_MODEL_SHA256 = "2ae5f00754fc4d0168b615561e21e46eb804d8399b04ee70c2f8a82e9e554457"
+ANIMA_MODEL_BYTES = 1_200_000_000
 
-ANIMA_TEXT_FILENAME = "qwen_3_06b_base.safetensors"
+ANIMA_TEXT_FILENAME = "Qwen3-0.6B-Base-Q8_0.gguf"
 ANIMA_TEXT_URL = (
-    "https://huggingface.co/circlestone-labs/Anima/resolve/"
-    "1ab5d51d0d2309a250b2244cf6bf16409685c7fe/"
-    "split_files/text_encoders/qwen_3_06b_base.safetensors"
+    "https://huggingface.co/ifsin/Anima-Aesthetic/resolve/main/"
+    + ANIMA_TEXT_FILENAME
 )
-ANIMA_TEXT_SHA256 = "cd2a512003e2f9f3cd3c32a9c3573f820bb28c940f73c57b1ddaa983d9223eba"
-ANIMA_TEXT_BYTES = 1_192_135_096
+ANIMA_TEXT_SHA256 = "b58224dbe347c76ce96b84f38b07f8cc874d35e7c8141d89b5a6d2d3279446bc"
+ANIMA_TEXT_BYTES = 600_000_000
 
-ANIMA_VAE_FILENAME = "qwen_image_vae.safetensors"
+ANIMA_VAE_FILENAME = "Qwen-Image-VAE-F16-Image.safetensors"
 ANIMA_VAE_URL = (
-    "https://huggingface.co/Comfy-Org/Qwen-Image/resolve/"
-    "bbdcab645099df455488b29f48957efbd91f996b/"
-    "split_files/vae/qwen_image_vae.safetensors"
+    "https://huggingface.co/ifsin/Anima-Aesthetic/resolve/main/"
+    + ANIMA_VAE_FILENAME
 )
-ANIMA_VAE_SHA256 = "a70580f0213e67967ee9c95f05bb400e8fb08307e017a924bf3441223e023d1f"
-ANIMA_VAE_BYTES = 253_806_246
+ANIMA_VAE_SHA256 = "1f141814a748430903162274b7436f1d12ad0c907b2f6984a1d4aef57f03ed79"
+ANIMA_VAE_BYTES = 90_000_000
 
 ANIMA_MODEL_DIR = BUNDLED_MODELS_DIR / "anima"
 ANIMA_MODEL_PATH = ANIMA_MODEL_DIR / ANIMA_MODEL_FILENAME
@@ -80,25 +79,28 @@ IMAGE_CPU_THREADS = min(max(2, __import__("os").cpu_count() or 2), 4)
 
 MAX_IMAGE_SIDE = 512
 IMAGE_DIMENSION_MULTIPLE = 64
-IMAGE_STEPS = 8
+IMAGE_STEPS = 20
+IMAGE_CFG_SCALE = 4.0
 MAX_SOURCE_IMAGE_BYTES = 30 * 1024 * 1024
 MAX_SOURCE_IMAGE_PIXELS = 80_000_000
 MAX_PROMPT_CHARS = 6000
 
 ANIMA_TXT2IMG_DGL = r"""
 var {
-    model_path = "anima-turbo-v1.2-Q4_K.gguf"
-    text_path = "qwen_3_06b_base.safetensors"
-    vae_path = "qwen_image_vae.safetensors"
+    model_path = "Anima-Aesthetic-1.1-Q4_K.gguf"
+    text_path = "Qwen3-0.6B-Base-Q8_0.gguf"
+    vae_path = "Qwen-Image-VAE-F16-Image.safetensors"
     output_path = "generated/neiro_%05d.png"
     prompt = "anime illustration, masterpiece"
     seed = 42
     rng_type = "cpu"
     width = 512
     height = 512
-    steps = 8
+    steps = 20
     method = "euler"
     scheduler = "discrete"
+    cfg_scale = 4.0
+    negative_prompt = "worst quality, low quality, score_1, score_2, score_3, artist name, blurry, jpeg artifacts, chromatic aberration"
 }
 fn main() {
     model = load_dit(model_path, family = "anima", params_backend = "cpu")
@@ -107,7 +109,9 @@ fn main() {
     base = tensor::zeros(latent_shape(vae, width = width, height = height))
     positive = encode_prompt(text, prompt, width = width, height = height)
     pos = predictor(model, positive)
-    guided = pos
+    negative = encode_prompt(text, negative_prompt, width = width, height = height)
+    neg = predictor(model, negative)
+    guided = cfg(pos, neg, scale = cfg_scale)
     sigmas = make_sigmas(guided, latent = base, steps = steps, scheduler = scheduler)
     rng = make_rng(rng_type, seed = seed)
     start = add_noise(guided, base, tensor::randn_like(base, rng = rng), sigma = sigmas[0])
@@ -120,20 +124,22 @@ fn main() {
 
 ANIMA_IMG2IMG_DGL = r"""
 var {
-    model_path = "anima-turbo-v1.2-Q4_K.gguf"
-    text_path = "qwen_3_06b_base.safetensors"
-    vae_path = "qwen_image_vae.safetensors"
+    model_path = "Anima-Aesthetic-1.1-Q4_K.gguf"
+    text_path = "Qwen3-0.6B-Base-Q8_0.gguf"
+    vae_path = "Qwen-Image-VAE-F16-Image.safetensors"
     input_image_path = "input.png"
     output_path = "generated/neiro_edit_%05d.png"
     prompt = "anime illustration, preserve the character identity and composition"
     seed = 42
     rng_type = "cpu"
-    steps = 8
+    steps = 20
     strength = 0.55
     width = 512
     height = 512
     method = "euler"
     scheduler = "discrete"
+    cfg_scale = 4.0
+    negative_prompt = "worst quality, low quality, score_1, score_2, score_3, artist name, blurry, jpeg artifacts, chromatic aberration"
 }
 fn slice_sigmas_by_strength(sigmas, strength) {
     total_steps = tensor::numel(sigmas) - 1
@@ -151,7 +157,9 @@ fn main() {
     base = vae_to_dit_latents(vae, vae_encode(vae, pixels, rng = encode_rng))
     positive = encode_prompt(text, prompt, width = width, height = height)
     pos = predictor(model, positive)
-    guided = pos
+    negative = encode_prompt(text, negative_prompt, width = width, height = height)
+    neg = predictor(model, negative)
+    guided = cfg(pos, neg, scale = cfg_scale)
     full_sigmas = make_sigmas(guided, latent = base, steps = steps, scheduler = scheduler)
     sigmas = slice_sigmas_by_strength(full_sigmas, strength)
     rng = make_rng(rng_type, seed = seed)
@@ -165,21 +173,23 @@ fn main() {
 
 ANIMA_MASKED_IMG2IMG_DGL = r"""
 var {
-    model_path = "anima-turbo-v1.2-Q4_K.gguf"
-    text_path = "qwen_3_06b_base.safetensors"
-    vae_path = "qwen_image_vae.safetensors"
+    model_path = "Anima-Aesthetic-1.1-Q4_K.gguf"
+    text_path = "Qwen3-0.6B-Base-Q8_0.gguf"
+    vae_path = "Qwen-Image-VAE-F16-Image.safetensors"
     input_image_path = "input.png"
     mask_image_path = "mask.png"
     output_path = "generated/neiro_masked_edit_%05d.png"
     prompt = "anime illustration, preserve the character identity, face and unmasked details"
     seed = 42
     rng_type = "cpu"
-    steps = 8
+    steps = 20
     strength = 0.72
     width = 512
     height = 512
     method = "euler"
     scheduler = "discrete"
+    cfg_scale = 4.0
+    negative_prompt = "worst quality, low quality, score_1, score_2, score_3, artist name, blurry, jpeg artifacts, chromatic aberration"
 }
 fn slice_sigmas_by_strength(sigmas, strength) {
     total_steps = tensor::numel(sigmas) - 1
@@ -202,7 +212,9 @@ fn main() {
     base = vae_to_dit_latents(vae, vae_encode(vae, pixels, rng = encode_rng))
     positive = encode_prompt(text, prompt, width = width, height = height)
     pos = predictor(model, positive)
-    guided = pos
+    negative = encode_prompt(text, negative_prompt, width = width, height = height)
+    neg = predictor(model, negative)
+    guided = cfg(pos, neg, scale = cfg_scale)
     full_sigmas = make_sigmas(guided, latent = base, steps = steps, scheduler = scheduler)
     sigmas = slice_sigmas_by_strength(full_sigmas, strength)
     rng = make_rng(rng_type, seed = seed)
@@ -216,13 +228,48 @@ fn main() {
 """
 
 
+_NSFW_TERMS = re.compile(
+    r"(?:\\bhentai\\b|\\bnsfw\\b|\\bexplicit\\b|\\bnude\\b|\\bnudity\\b|"
+    r"\\bnaked\\b|\\btopless\\b|\\bsex(?:ual)?\\b|хентай|ню\\b|"
+    r"эрот\\w*|порн\\w*|обнаж\\w*|гол(?:ая|ый|ое|ые|ым|ую|ой)|"
+    r"раздеть|раздева\\w*|без\\s+одежды|секс\\w*)",
+    re.IGNORECASE,
+)
+_HENTAI_TERMS = re.compile(r"(?:\\bhentai\\b|хентай)", re.IGNORECASE)
+_MINOR_TERMS = re.compile(
+    r"(?:\\bunderage\\b|\\bminor\\b|\\bchild(?:ren)?\\b|\\bkid\\b|"
+    r"\\bloli\\b|\\bshota\\b|\\bteen(?:ager)?\\b|\\bschoolgirl\\b|"
+    r"\\bschoolboy\\b|несовершеннолетн\\w*|малолетн\\w*|детск\\w*|"
+    r"реб[её]нок|школьниц\\w*|школьник\\w*|подрост\\w*)",
+    re.IGNORECASE,
+)
+
+
 def _validate_prompt(prompt: str) -> str:
     prompt = prompt.strip()
     if not prompt:
         raise ValueError("Введите описание изображения.")
     if len(prompt) > MAX_PROMPT_CHARS:
         raise ValueError(f"Запрос слишком длинный: максимум {MAX_PROMPT_CHARS} символов.")
-    # Native Qwen3 prompt encoder reads Russian directly: no translation step.
+
+    # Anima's published tag vocabulary distinguishes safe/sensitive/nsfw/explicit.
+    # Preserve the user's Russian sentence; Qwen3 reads it natively, with no translator.
+    lowered = prompt.casefold()
+    is_nsfw = bool(_NSFW_TERMS.search(prompt))
+    if is_nsfw and _MINOR_TERMS.search(prompt):
+        raise ValueError(
+            "Для сексуальных изображений разрешены только совершеннолетние "
+            "вымышленные персонажи. Убери упоминания несовершеннолетия."
+        )
+
+    prefix = ["masterpiece", "best quality"]
+    if is_nsfw:
+        prefix.extend(["nsfw", "explicit", "adult"])
+        if _HENTAI_TERMS.search(prompt):
+            prefix.append("hentai")
+    missing_tags = [tag for tag in prefix if tag.casefold() not in lowered]
+    if missing_tags:
+        prompt = ", ".join(missing_tags) + ", " + prompt
     return prompt
 
 
@@ -300,7 +347,7 @@ def prepare_source_mask(mask_source: str | Path, prepared_source: str | Path) ->
 
 
 class ImageEngine:
-    """Single Anima Turbo anime generator with native Russian prompt conditioning."""
+    """Anima Aesthetic anime generator with native Russian prompts and NSFW tags."""
 
     def __init__(self):
         self.model_path = ANIMA_MODEL_PATH
@@ -405,7 +452,7 @@ class ImageEngine:
         )
         script = DATA_DIR / f"anima-{job_id}.dgl"
         output_pattern = (output_dir / f"neiro-{stamp}-{job_id}_%05d.png").as_posix()
-        effective_steps = max(8, min(int(steps), 12))
+        effective_steps = max(8, min(int(steps), 30))
         prepared_source: Path | None = None
         cleanup_source = False
         prepared_mask: Path | None = None
@@ -429,6 +476,8 @@ class ImageEngine:
                 "--dgl-arg", f"vae_path={self.vae_path.as_posix()}",
                 "--dgl-arg", f"output_path={output_pattern}",
                 "--dgl-arg", f"prompt={prompt}",
+                "--dgl-arg", f"negative_prompt={ANIMA_NEGATIVE_PROMPT}",
+                "--dgl-arg", f"cfg_scale={IMAGE_CFG_SCALE:.1f}",
                 "--dgl-arg", f"steps={effective_steps}",
                 "--dgl-arg", f"seed={int(time.time_ns() % 2147483647)}",
                 "--dgl-arg", "method=euler",
@@ -450,8 +499,8 @@ class ImageEngine:
                     "редактирую исходник" if source_image else "создаю изображение"
                 )
                 progress(
-                    f"Anima Turbo v1.2: {mode}; русский запрос напрямую, "
-                    f"512×512, {effective_steps} шагов, CPU {IMAGE_CPU_THREADS} потока, "
+                    f"Anima Aesthetic 1.1: {mode}; русский запрос напрямую, NSFW-теги по запросу, "
+                    f"512×512, {effective_steps} шагов, CFG {IMAGE_CFG_SCALE:.1f}, CPU {IMAGE_CPU_THREADS} потока, "
                     f"ограничение процесса {IMAGE_PROCESS_RAM_LIMIT_GIB:.0f} ГБ RAM…"
                 )
 
@@ -483,7 +532,7 @@ class ImageEngine:
                         "Закрой браузер и другие тяжёлые программы; попробуй снова."
                     )
                 raise RuntimeError(
-                    f"Anima завершилась с кодом {completed.returncode}:\n{detail}"
+                    f"Anima Aesthetic завершилась с кодом {completed.returncode}:\n{detail}"
                 )
 
             candidates = sorted(
