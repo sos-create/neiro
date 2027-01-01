@@ -339,7 +339,7 @@ def prepare_source_mask(mask_source: str | Path, prepared_source: str | Path) ->
             Qt.AspectRatioMode.IgnoreAspectRatio,
             Qt.TransformationMode.FastTransformation,
         )
-    mask = mask.convertToFormat(QImage.Format.Format_Grayscale8)
+    mask = mask.convertToFormat(QImage.Format.Format_RGB32)
     if mask.isNull():
         raise ValueError("Не удалось преобразовать маску в оттенки серого.")
 
