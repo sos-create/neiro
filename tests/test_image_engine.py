@@ -230,6 +230,7 @@ def test_image_generation_uses_quality_first_cpu_profile():
 
 
 def test_image_generation_respects_requested_low_step_count(monkeypatch, tmp_path):
+    from pathlib import Path
     import neiro.image_tools as module
 
     engine = module.ImageEngine()
