@@ -13,7 +13,7 @@ from PySide6.QtGui import QImage, QImageReader
 
 from .engines import _download, _safe_extract
 from .paths import (
-    BUNDLED_MODELS_DIR, BUNDLED_RUNTIME_DIR, DATA_DIR, GENERATED_DIR,
+    BUNDLED_MODELS_DIR, BUNDLED_RUNTIME_DIR, DATA_DIR, GENERATED_DIR, RUNTIME_DIR,
     ensure_data_dirs,
 )
 from .safety import (
