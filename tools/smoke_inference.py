@@ -27,7 +27,6 @@ from neiro.image_tools import (
     SD_MODEL_SHA256,
     AOM3A1_MODEL_FILENAME,
     AOM3A1_MODEL_SHA256,
-    IMAGE_PROMPT_TRANSLATION_SYSTEM_PROMPT,
     preserve_russian_image_intent,
     TXT2IMG_DGL,
 )
@@ -136,13 +135,15 @@ def main() -> None:
             if not reply.strip():
                 raise RuntimeError("Qwen3 returned an empty response")
             russian_request = "Изобрази совершеннолетнюю женщину в аниме-стиле без одежды, в нейтральной позе."
-            translation = llm.chat(
-                [
-                    {"role": "system", "content": IMAGE_PROMPT_TRANSLATION_SYSTEM_PROMPT},
-                    {"role": "user", "content": russian_request},
-                ],
+            translation = llm.translate_image_prompt(
+                russian_request,
                 lambda message: print(f"[translation] {message}"),
             )
+            if any("\\u0400" <= char <= "\\u04ff" for char in translation):
+                raise RuntimeError(f"Translator left Russian text in its output: {translation}")
+            translation_lower = translation.casefold()
+            if "nude" not in translation_lower and "no clothes" not in translation_lower:
+                raise RuntimeError(f"Translator censored or omitted the requested clothing removal: {translation}")
             translated = preserve_russian_image_intent(russian_request, translation).casefold()
             if not all(token in translated for token in ("adult", "nude", "no clothes")):
                 raise RuntimeError(f"Russian intent adapter lost the request: {translated}")
