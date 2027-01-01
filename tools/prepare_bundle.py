@@ -42,25 +42,25 @@ MODEL_FILES = (
     (ANIMA_VAE_FILENAME, ANIMA_VAE_URL, ANIMA_VAE_SHA256, ANIMA_VAE_BYTES),
 )
 
-# Pin the exact upstream GGUF repository revision so the redistributed model
-# always carries its matching full license and attribution notice.
-ANIMA_GGUF_REPO_REVISION = "3fa3bdb6c237cd3abcdc0087e163ed4effe10db1"
-ANIMA_GGUF_REPO = "https://huggingface.co/Pentium95/Anima-Turbo-v1.2-GGUF"
+# The license is the original CircleStone Labs model license. The converted
+# GGUF files and their component provenance are documented by the quantizer.
+ANIMA_LICENSE_REPO = "https://huggingface.co/Pentium95/Anima-Turbo-v1.2-GGUF"
+ANIMA_LICENSE_REVISION = "3fa3bdb6c237cd3abcdc0087e163ed4effe10db1"
+ANIMA_QUANT_REPO = "https://huggingface.co/ifsin/Anima-Aesthetic"
 COMPLIANCE_DOCUMENTS = (
     (
         "LICENSE-ANIMA-CircleStone.md",
-        f"{ANIMA_GGUF_REPO}/resolve/{ANIMA_GGUF_REPO_REVISION}/LICENSE.md",
+        f"{ANIMA_LICENSE_REPO}/resolve/{ANIMA_LICENSE_REVISION}/LICENSE.md",
         ("CircleStone Labs Non-Commercial License v1.2", "3. Distribution", "2(e)"),
         10_000,
     ),
     (
         "NOTICE-ANIMA.txt",
-        f"{ANIMA_GGUF_REPO}/resolve/{ANIMA_GGUF_REPO_REVISION}/NOTICE",
+        f"{ANIMA_QUANT_REPO}/resolve/main/README.md",
         (
-            "The CircleStone Model is licensed by CircleStone Labs LLC",
-            "GGUF quantizations of",
-            "produced by Pentium95",
-            "not an official product",
+            "A ready-to-use file set for Anima Aesthetic 1.1",
+            "These are conversions of other people's work.",
+            "not endorsed by CircleStone Labs",
         ),
         500,
     ),
@@ -72,10 +72,10 @@ def fetch_file(name: str, url: str, sha: str, minimum_bytes: int) -> Path:
     if destination.exists() and destination.stat().st_size < minimum_bytes:
         destination.unlink()
     if not destination.is_file():
-        print(f"Downloading Anima component: {name}")
+        print(f"Downloading Anima Aesthetic component: {name}")
         _download(url, destination, sha, lambda message: print(f"  {message}"))
     if not destination.is_file() or destination.stat().st_size < minimum_bytes:
-        raise RuntimeError(f"Anima component is incomplete or too small: {name}")
+        raise RuntimeError(f"Anima Aesthetic component is incomplete or too small: {name}")
     return destination
 
 
@@ -158,11 +158,11 @@ def main() -> None:
     required = [MODELS / item[0] for item in MODEL_FILES]
     missing = [path.name for path in required if not path.is_file()]
     if missing:
-        raise RuntimeError("Missing Anima components: " + ", ".join(missing))
+        raise RuntimeError("Missing Anima Aesthetic components: " + ", ".join(missing))
 
     metadata = BUNDLE / "MODEL_SOURCES.txt"
     metadata.write_text(
-        "Neiro image engine: Anima Turbo v1.2 Q4_K (single native Russian-prompt generator)\n"
+        "Neiro image engine: Anima Aesthetic 1.1 Q4_K (single native Russian-prompt generator)\n"
         f"Diffusion model: {ANIMA_MODEL_URL}\n"
         f"Diffusion SHA256: {ANIMA_MODEL_SHA256}\n"
         f"Text encoder: {ANIMA_TEXT_URL}\n"
@@ -175,9 +175,9 @@ def main() -> None:
         encoding="utf-8",
     )
     total = sum(path.stat().st_size for path in BUNDLE.rglob("*") if path.is_file())
-    print(f"Anima bundle ready: {total / GIB:.2f} GiB")
-    print("Bundled: Anima Turbo v1.2 Q4_K + native Qwen3-0.6B encoder + Qwen Image VAE + Windows CPU runtime.")
-    print("No separate translator, chat model, SCHP, or ControlNet is included.")
+    print(f"Anima Aesthetic bundle ready: {total / GIB:.2f} GiB")
+    print("Bundled: Anima Aesthetic 1.1 Q4_K + native Qwen3-0.6B Q8 encoder + Qwen Image VAE + Windows CPU runtime.")
+    print("Anima supports safe/sensitive/nsfw/explicit prompt tags. Russian text is passed to the native Qwen3 encoder; no translator is included.")
 
 
 if __name__ == "__main__":
