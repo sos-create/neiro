@@ -229,6 +229,51 @@ def test_image_generation_uses_quality_first_cpu_profile():
     assert "low quality" in DEFAULT_NEGATIVE_PROMPT
 
 
+def test_image_generation_respects_requested_low_step_count(monkeypatch, tmp_path):
+    import neiro.image_tools as module
+
+    engine = module.ImageEngine()
+    engine.runtime_dir = tmp_path / "runtime"
+    engine.model_path = tmp_path / "model.safetensors"
+    engine.model_path.write_bytes(b"checkpoint")
+    cli = engine.runtime_dir / "sd-cli.exe"
+    cli.parent.mkdir(parents=True)
+    cli.write_bytes(b"cli")
+    monkeypatch.setattr(engine, "_find_cli", lambda: cli)
+    monkeypatch.setattr(module, "require_available_memory", lambda *_args, **_kwargs: None)
+
+    captured = {}
+    def fake_run(args, **kwargs):
+        captured["steps"] = args[args.index("--dgl-arg", args.index("--dgl-arg") + 1) + 1] if False else next(
+            args[i + 1] for i, item in enumerate(args[:-1])
+            if item == "--dgl-arg" and args[i + 1].startswith("steps=")
+        )
+        output_arg = next(
+            args[i + 1] for i, item in enumerate(args[:-1])
+            if item == "--dgl-arg" and args[i + 1].startswith("output_path=")
+        )
+        import re
+        import os
+        from pathlib import Path
+        pattern = output_arg.split("=", 1)[1]
+        output = Path(pattern.replace("%05d", "00000"))
+        output.parent.mkdir(parents=True, exist_ok=True)
+        from PySide6.QtGui import QImage
+        image = QImage(64, 64, QImage.Format.Format_RGB32)
+        image.fill(0xFF336699)
+        assert image.save(str(output), "PNG")
+        class Result:
+            returncode = 0
+            stderr = ""
+            stdout = ""
+        return Result()
+
+    monkeypatch.setattr(module.subprocess, "run", fake_run)
+    result = engine.generate("test", steps=1)
+    assert captured["steps"] == "steps=1"
+    assert result.is_file()
+
+
 def test_image_generation_stops_before_subprocess_when_ram_is_low(tmp_path, monkeypatch):
     import pytest
     import neiro.image_tools as module
