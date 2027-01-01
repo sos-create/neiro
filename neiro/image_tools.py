@@ -187,7 +187,7 @@ def prepare_source_image(source: str | Path) -> tuple[Path, bool]:
 
 
 class ImageEngine:
-    """Single local Hassaku v1.2 model for photorealism, art and anime."""
+    """Single local Hassaku v1.2 model for anime illustration."""
 
     def __init__(self):
         bundled_model = BUNDLED_MODELS_DIR / "checkpoints" / SD_MODEL_FILENAME
@@ -231,7 +231,7 @@ class ImageEngine:
         if self._model_is_ready():
             return
         if progress:
-            progress("Скачивание единственной модели Hassaku v1.2 (~2,13 ГБ)…")
+            progress("Скачивание единственной модели Hassaku v1.2 (~2,0 ГБ)…")
         _download(SD_MODEL_URL, self.model_path, SD_MODEL_SHA256, progress)
         if not self.model_path.is_file():
             raise RuntimeError("Hassaku v1.2 не скачалась полностью.")
