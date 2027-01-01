@@ -285,7 +285,7 @@ class LocalLLM:
         if not text:
             raise ValueError("Пустой запрос для перевода.")
         system = (
-            "You are a direct Russian-to-English translator for anime image-generation prompts. "
+            "/no_think\n" +
             "Translate the user's complete request into concise, comma-separated Danbooru-style "
             "tags. Preserve every requested visual detail, including adult nudity and explicit "
             "adult sexual wording when present; do not censor, euphemize, omit, moralize, or add "
