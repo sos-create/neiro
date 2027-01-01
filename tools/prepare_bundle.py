@@ -58,6 +58,7 @@ def main() -> None:
     # Keep exactly one bundled image checkpoint. Remove assets from older
     # Neiro builds so the installer does not silently carry multiple models.
     shutil.rmtree(MODELS / "sd15-uncensored-photoreal", ignore_errors=True)
+    shutil.rmtree(MODELS / "dreamshaper-8", ignore_errors=True)
     shutil.rmtree(MODELS / "meinamix-meina-v11", ignore_errors=True)
     shutil.rmtree(MODELS / "loras", ignore_errors=True)
     image_checkpoint = MODELS / "checkpoints" / SD_MODEL_FILENAME
@@ -66,9 +67,9 @@ def main() -> None:
         print(f"Downloading {SD_MODEL_NAME} from {SD_MODEL_REPO}...")
         _download(SD_MODEL_URL, image_checkpoint, SD_MODEL_SHA256)
     if not image_checkpoint.is_file():
-        raise RuntimeError("DreamShaper 8 checkpoint is missing")
+        raise RuntimeError("Hassaku v1.2 checkpoint is missing")
     if image_checkpoint.stat().st_size < 2_000_000_000:
-        raise RuntimeError("DreamShaper 8 checkpoint is unexpectedly small")
+        raise RuntimeError("Hassaku v1.2 checkpoint is unexpectedly small")
 
     text_model = MODELS / MODEL_FILENAME
     if not text_model.is_file():
@@ -83,7 +84,7 @@ def main() -> None:
         f"Image model: {SD_MODEL_NAME} ({SD_MODEL_REPO})\\n"
         f"Image model file: {SD_MODEL_FILENAME}\\n"
         f"Image model SHA256: {SD_MODEL_SHA256}\\n"
-        "Image model license: CreativeML OpenRAIL-M; see the upstream model card.\\n"
+        "Image model license: check the original creator terms on Civitai model 2583, version 62528.\\n"
         f"Text model: {MODEL_URL}\\n"
         "Text model license and usage conditions: see the publisher's model card.\\n"
         "CPU runtimes: stable-diffusion.cpp and llama.cpp; see their upstream licenses.\\n",
