@@ -76,7 +76,7 @@ jobs:
           if (!(Test-Path $iscc)) { throw "Inno Setup compiler not found: $iscc" }
           & $iscc "installer\Neiro.iss"
           if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed with exit code $LASTEXITCODE" }
-          $installer = "dist-installer\Neiro-Full-Offline-Setup.exe"
+          $installer = "dist-installer\Neiro-Setup.exe"
           if (!(Test-Path $installer)) { throw "Offline installer was not created" }
           $size = (Get-Item $installer).Length
           Write-Host "Single-file installer size: $([math]::Round($size / 1GB, 2)) GiB"
@@ -85,7 +85,7 @@ jobs:
       - name: Upload single EXE (not a ZIP)
         uses: actions/upload-artifact@v7
         with:
-          path: dist-installer/Neiro-Full-Offline-Setup.exe
+          path: dist-installer/Neiro-Setup.exe
           archive: false
           if-no-files-found: error
           retention-days: 30
