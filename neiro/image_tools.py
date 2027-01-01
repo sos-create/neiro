@@ -41,6 +41,7 @@ IMAGE_CPU_THREADS = 2
 IMAGE_MIN_FREE_RAM_GIB = 4.0
 IMAGE_STEPS = 25
 IMAGE_CFG_SCALE = 7.0
+IMAGE_CLIP_SKIP = 2
 MAX_SOURCE_IMAGE_BYTES = 30 * 1024 * 1024
 MAX_SOURCE_IMAGE_PIXELS = 80_000_000
 
@@ -278,7 +279,7 @@ class ImageEngine:
         try:
             args = [
                 str(cli), "-M", "dgl", "--script", str(script),
-                "--threads", str(IMAGE_CPU_THREADS), "--max-ram", "3.5", "--disable-prefetch", "--clip-skip", "2",
+                "--threads", str(IMAGE_CPU_THREADS), "--max-ram", "3.5", "--disable-prefetch", "--clip-skip", str(IMAGE_CLIP_SKIP),
                 "--dgl-arg", f"model_path={model.as_posix()}",
                 "--dgl-arg", f"output_path={output_pattern}",
                 "--dgl-arg", f"prompt={prompt}",
