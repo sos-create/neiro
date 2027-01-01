@@ -29,6 +29,8 @@ from .image_tools import (
     is_russian_clothing_removal_request,
 )
 from .paths import ATTACHMENTS_DIR, DATA_DIR, GENERATED_DIR
+from .vision import ClothingParser
+from .pose import POSE_PRESETS, is_pose_change_request, pose_prompt_tags, render_openpose_map, select_pose_preset
 from .storage import ChatStore
 from .web_search import search_web
 
@@ -50,18 +52,23 @@ class Worker(QThread):
 
 
 class MaskCanvas(QWidget):
-    """Paint white edit regions over a source image while keeping a same-size binary mask."""
+    """Paint/add/erase an image mask while previewing automatically segmented regions."""
 
-    def __init__(self, source: QImage, parent=None):
+    def __init__(self, source: QImage, parent=None, initial_mask: QImage | None = None):
         super().__init__(parent)
         self.source = source.convertToFormat(QImage.Format.Format_RGB32)
-        self.mask = QImage(self.source.size(), QImage.Format.Format_RGB32)
-        self.mask.fill(QColor("black"))
+        self.base_mask = QImage(self.source.size(), QImage.Format.Format_RGB32)
+        self.base_mask.fill(QColor("black"))
+        self.has_base_mask = False
+        self.mask = self.base_mask.copy()
         self.brush_size = 32
-        self.strokes: list[tuple[QPainterPath, int]] = []
+        self.brush_add = True
+        self.strokes: list[tuple[QPainterPath, int, bool]] = []
         self.current_path: QPainterPath | None = None
         self.setMinimumSize(420, 320)
         self.setMouseTracking(True)
+        if initial_mask is not None and not initial_mask.isNull():
+            self.set_base_mask(initial_mask)
 
     def target_rect(self) -> QRectF:
         if self.source.isNull():
@@ -83,20 +90,35 @@ class MaskCanvas(QWidget):
     def set_brush_size(self, value: int) -> None:
         self.brush_size = max(4, int(value))
 
+    def set_brush_mode(self, add: bool) -> None:
+        self.brush_add = bool(add)
+
+    def set_base_mask(self, mask: QImage) -> None:
+        self.base_mask = mask.convertToFormat(QImage.Format.Format_RGB32).scaled(
+            self.source.size(),
+            Qt.AspectRatioMode.IgnoreAspectRatio,
+            Qt.TransformationMode.FastTransformation,
+        )
+        self.has_base_mask = True
+        self.redraw_mask()
+
     def clear_mask(self) -> None:
         self.strokes.clear()
         self.current_path = None
-        self.mask.fill(QColor("black"))
+        self.base_mask.fill(QColor("black"))
+        self.has_base_mask = False
+        self.mask = self.base_mask.copy()
         self.update()
 
     def has_mask(self) -> bool:
-        return bool(self.strokes)
+        return self.has_base_mask or bool(self.strokes)
 
     def redraw_mask(self) -> None:
-        self.mask.fill(QColor("black"))
+        self.mask = self.base_mask.copy()
         painter = QPainter(self.mask)
-        for path, width in self.strokes:
-            pen = QPen(QColor("white"), width, Qt.PenStyle.SolidLine,
+        for path, width, add in self.strokes:
+            color = QColor("white") if add else QColor("black")
+            pen = QPen(color, width, Qt.PenStyle.SolidLine,
                        Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
             painter.setPen(pen)
             painter.drawPath(path)
@@ -109,11 +131,17 @@ class MaskCanvas(QWidget):
         rect = self.target_rect()
         if not rect.isEmpty():
             painter.drawImage(rect, self.source)
+            if self.has_mask():
+                painter.save()
+                painter.setOpacity(0.34)
+                painter.drawImage(rect, self.mask)
+                painter.restore()
             painter.save()
             painter.translate(rect.topLeft())
             painter.scale(rect.width() / self.source.width(), rect.height() / self.source.height())
-            for path, width in self.strokes:
-                pen = QPen(QColor(255, 65, 85, 165), width, Qt.PenStyle.SolidLine,
+            for path, width, add in self.strokes:
+                color = QColor(255, 65, 85, 180) if add else QColor(70, 180, 255, 210)
+                pen = QPen(color, width, Qt.PenStyle.SolidLine,
                            Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
                 painter.setPen(pen)
                 painter.drawPath(path)
@@ -127,7 +155,7 @@ class MaskCanvas(QWidget):
         if point is None:
             return
         self.current_path = QPainterPath(point)
-        self.strokes.append((self.current_path, self.brush_size))
+        self.strokes.append((self.current_path, self.brush_size, self.brush_add))
         self.redraw_mask()
 
     def mouseMoveEvent(self, event):
@@ -145,35 +173,52 @@ class MaskCanvas(QWidget):
 
 
 class MaskEditorDialog(QDialog):
-    def __init__(self, source: QImage, parent=None):
+    def __init__(self, source: QImage, parent=None, initial_mask: QImage | None = None):
         super().__init__(parent)
-        self.setWindowTitle("Neiro — выделение области изменения")
-        self.resize(760, 620)
+        self.setWindowTitle("Neiro — автоматическое выделение одежды")
+        self.resize(760, 650)
         self.mask_image: QImage | None = None
+        self.worker: Worker | None = None
 
         layout = QVBoxLayout(self)
         hint = QLabel(
-            "Закрась красным только те участки, которые нужно изменить. "
-            "Для сохранения персонажа не закрашивай лицо, волосы и фон. "
-            "Всё, что осталось без маски, будет сохранено из исходника."
+            "Нейросеть может найти одежду автоматически. Проверь подсвеченную область: "
+            "лицо, волосы, кожа и фон должны остаться вне выделения. "
+            "Кисть добавляет участки, ластик убирает лишнее."
         )
         hint.setWordWrap(True)
         layout.addWidget(hint)
 
-        self.canvas = MaskCanvas(source, self)
+        self.canvas = MaskCanvas(source, self, initial_mask)
         layout.addWidget(self.canvas, 1)
 
-        brush_row = QHBoxLayout()
-        brush_row.addWidget(QLabel("Размер кисти"))
+        tools = QHBoxLayout()
+        self.auto_button = QPushButton("Найти одежду нейросетью")
+        self.auto_button.clicked.connect(self.auto_detect_clothes)
+        tools.addWidget(self.auto_button)
+
+        self.brush_mode = QComboBox()
+        self.brush_mode.addItem("Кисть: добавить", True)
+        self.brush_mode.addItem("Ластик: убрать", False)
+        self.brush_mode.currentIndexChanged.connect(
+            lambda index: self.canvas.set_brush_mode(self.brush_mode.itemData(index))
+        )
+        tools.addWidget(self.brush_mode)
+
+        tools.addWidget(QLabel("Размер кисти"))
         self.brush = QSlider(Qt.Orientation.Horizontal)
         self.brush.setRange(4, 100)
         self.brush.setValue(32)
         self.brush.valueChanged.connect(self.canvas.set_brush_size)
-        brush_row.addWidget(self.brush, 1)
-        self.clear_button = QPushButton("Очистить выделение")
+        tools.addWidget(self.brush, 1)
+        self.clear_button = QPushButton("Очистить")
         self.clear_button.clicked.connect(self.canvas.clear_mask)
-        brush_row.addWidget(self.clear_button)
-        layout.addLayout(brush_row)
+        tools.addWidget(self.clear_button)
+        layout.addLayout(tools)
+
+        self.status = QLabel("Можешь закрасить область вручную или нажать «Найти одежду нейросетью».")
+        self.status.setWordWrap(True)
+        layout.addWidget(self.status)
 
         buttons = QHBoxLayout()
         self.apply_button = QPushButton("Применить маску")
@@ -184,12 +229,54 @@ class MaskEditorDialog(QDialog):
         buttons.addWidget(cancel_button)
         layout.addLayout(buttons)
 
+    def auto_detect_clothes(self):
+        if self.worker and self.worker.isRunning():
+            return
+        self.auto_button.setEnabled(False)
+        self.apply_button.setEnabled(False)
+        self.status.setText("Подготавливаю анализатор одежды…")
+
+        def task(report):
+            text_engine = getattr(self.parent(), "text_engine", None)
+            if text_engine:
+                report("Освобождаю RAM: останавливаю текстовую модель…")
+                text_engine.stop()
+            return ClothingParser().clothing_mask(self.canvas.source, report)
+
+        self.worker = Worker(task)
+        self.worker.progress.connect(self.status.setText)
+        self.worker.succeeded.connect(self._auto_mask_ready)
+        self.worker.failed.connect(self._auto_mask_failed)
+        self.worker.start()
+
+    def _auto_mask_ready(self, mask: QImage):
+        self.canvas.set_base_mask(mask)
+        self.auto_button.setEnabled(True)
+        self.apply_button.setEnabled(True)
+        self.status.setText("Одежда найдена. Проверь подсвеченную область и при необходимости поправь её кистью или ластиком.")
+
+    def _auto_mask_failed(self, error: str):
+        self.auto_button.setEnabled(True)
+        self.apply_button.setEnabled(True)
+        self.status.setText(error.splitlines()[0])
+        QMessageBox.warning(self, "Не удалось найти одежду", error[:1800])
+
     def apply_mask(self):
         if not self.canvas.has_mask():
-            QMessageBox.information(self, "Нет выделения", "Сначала закрась область, которую нужно изменить.")
+            QMessageBox.information(self, "Нет выделения", "Сначала найди одежду нейросетью или закрась нужную область.")
             return
-        self.mask_image = self.canvas.mask.convertToFormat(QImage.Format.Format_Grayscale8)
+        self.mask_image = self.canvas.mask.copy()
         self.accept()
+
+    def closeEvent(self, event):
+        if self.worker and self.worker.isRunning():
+            QMessageBox.information(
+                self, "Анализ выполняется",
+                "Дождись завершения анализа изображения перед закрытием этого окна.",
+            )
+            event.ignore()
+            return
+        super().closeEvent(event)
 
 
 class ImageDialog(QDialog):
@@ -212,9 +299,10 @@ class ImageDialog(QDialog):
 
         root = QVBoxLayout(self)
         intro = QLabel(
-            "Две локальные SD 1.5 модели: Hassaku v1.2 и AbyssOrangeMix3 A1. "
-            "AOM3A1 — аниме-модель с поддержкой NSFW; Qwen3 переводит русские запросы в Danbooru-теги. "
-            "До 512×512 и 25 шагов на CPU; перед запуском проверяется RAM."
+            "Hassaku v1.2 и AbyssOrangeMix3 A1 для аниме. Qwen3 переводит русский текст в Danbooru-теги. "
+            "SCHP автоматически находит одежду, лицо, волосы и фон; по запросу OpenPose ControlNet меняет позу. "
+            "Анализ одежды скачивается отдельно (~69 МБ), управление позой — только при необходимости (~1,45 ГБ). "
+            "Генерация ограничена 512×512 и двумя CPU-потоками."
         )
         intro.setWordWrap(True)
         intro.setObjectName("muted")
@@ -271,6 +359,16 @@ class ImageDialog(QDialog):
         self.mask_button.setEnabled(bool(self.source_image))
         mask_row.addWidget(self.mask_button)
         root.addLayout(mask_row)
+
+        pose_row = QHBoxLayout()
+        pose_row.addWidget(QLabel("Поза"))
+        self.pose_combo = QComboBox()
+        self.pose_combo.addItem("Авто по русскому запросу", "auto")
+        for pose_id, pose_title in POSE_PRESETS:
+            self.pose_combo.addItem(pose_title, pose_id)
+        self.pose_combo.setCurrentIndex(0)
+        pose_row.addWidget(self.pose_combo, 1)
+        root.addLayout(pose_row)
 
         options = QHBoxLayout()
         options.addWidget(QLabel("Сила изменения"))
@@ -352,7 +450,8 @@ class ImageDialog(QDialog):
         if source.isNull():
             QMessageBox.critical(self, "Ошибка", "Не удалось открыть исходное изображение.")
             return
-        editor = MaskEditorDialog(source, self)
+        initial_mask = QImage(str(self.mask_image_path)) if self.mask_image_path else None
+        editor = MaskEditorDialog(source, self, initial_mask)
         if editor.exec() == QDialog.DialogCode.Accepted and editor.mask_image is not None:
             self._clear_mask()
             mask_dir = DATA_DIR / "source-cache"
@@ -414,6 +513,61 @@ class ImageDialog(QDialog):
         self.status.setText(error.splitlines()[0])
         QMessageBox.critical(self, "Ошибка", error[:2500])
 
+    def _start_automatic_mask(self, source_path: str, mode: str) -> None:
+        """Analyze a source image, show the proposed mask for correction, then resume generation."""
+        self._set_busy(True)
+        self.status.setText("Neiro анализирует персонажа и готовит маску…")
+
+        def task(report):
+            if self.text_engine:
+                report("Освобождаю RAM: останавливаю текстовую модель перед анализом…")
+                self.text_engine.stop()
+            parser = ClothingParser()
+            source = QImage(source_path)
+            if source.isNull():
+                raise RuntimeError("Не удалось открыть исходное изображение для анализа.")
+            if mode == "pose":
+                return parser.person_edit_mask(source, report)
+            return parser.clothing_mask(source, report)
+
+        self.worker = Worker(task)
+        self.worker.progress.connect(self.status.setText)
+        self.worker.succeeded.connect(self._automatic_mask_ready)
+        self.worker.failed.connect(self._automatic_mask_failed)
+        self.worker.start()
+
+    def _automatic_mask_ready(self, mask: QImage) -> None:
+        self._set_busy(False)
+        if not self.source_image:
+            return
+        source = QImage(self.source_image)
+        if source.isNull():
+            QMessageBox.warning(self, "Ошибка", "Исходное изображение больше недоступно.")
+            return
+        editor = MaskEditorDialog(source, self, initial_mask=mask)
+        if editor.exec() != QDialog.DialogCode.Accepted or editor.mask_image is None:
+            self.status.setText("Редактирование отменено.")
+            return
+        mask_dir = DATA_DIR / "source-cache"
+        mask_dir.mkdir(parents=True, exist_ok=True)
+        mask_path = mask_dir / f"neiro-auto-mask-{uuid4().hex}.png"
+        if not editor.mask_image.save(str(mask_path), "PNG"):
+            QMessageBox.critical(self, "Ошибка", "Не удалось сохранить подготовленную маску.")
+            return
+        self._clear_mask()
+        self.mask_image_path = mask_path
+        self.mask_label.setText("Нейросеть выделила область; маска проверена и готова.")
+        self.generate()
+
+    def _automatic_mask_failed(self, error: str) -> None:
+        self._set_busy(False)
+        QMessageBox.warning(
+            self,
+            "Автовыделение не удалось",
+            error[:1800] + "\n\nОткрою ручную кисть, чтобы можно было исправить маску.",
+        )
+        self.edit_mask()
+
     def generate(self):
         if not self.prompt.toPlainText().strip():
             QMessageBox.information(self, "Нет описания", "Напиши, что нужно создать или изменить.")
@@ -422,18 +576,14 @@ class ImageDialog(QDialog):
         source_image = self.source_image
         strength = self.strength.value() / 100
         major_edit = bool(source_image and is_russian_clothing_removal_request(prompt))
+        pose_key = select_pose_preset(prompt, self.pose_combo.currentData())
+        pose_requested = pose_key is not None
         mask_image = self.mask_image_path
-        if major_edit and not mask_image:
-            QMessageBox.information(
-                self, "Нужно выделить одежду",
-                "Чтобы не менять лицо и внешность персонажа, сначала закрась кистью только одежду. "
-                "Не выделяй лицо, волосы и фон.",
-            )
-            self.edit_mask()
-            mask_image = self.mask_image_path
-            if not mask_image:
-                return
-        if major_edit and mask_image:
+        automatic_mask = bool(source_image and not mask_image and (major_edit or pose_requested))
+        if automatic_mask and source_image:
+            self._start_automatic_mask(source_image, "pose" if pose_requested else "clothing")
+            return
+        if (major_edit or pose_requested) and source_image and mask_image:
             strength = max(strength, 0.78)
         self._set_busy(True)
         self.save_button.setEnabled(False)
@@ -443,44 +593,66 @@ class ImageDialog(QDialog):
         def task(report):
             generation_prompt = prompt
             has_cyrillic = any("\u0400" <= char <= "\u04ff" for char in prompt)
-            if major_edit and mask_image:
-                report("Изменяется только нарисованная область одежды; лицо и остальная часть исходника сохраняются.")
-            if has_cyrillic:
-                if not self.text_engine:
-                    raise RuntimeError("Для русскоязычных запросов нужен локальный переводчик Qwen3.")
-                report("Qwen3 переводит русский запрос в английские Danbooru-теги…")
-                try:
-                    translated = self.text_engine.chat(
-                        [
-                            {"role": "system", "content": IMAGE_PROMPT_TRANSLATION_SYSTEM_PROMPT},
-                            {"role": "user", "content": prompt},
-                        ],
-                        report,
-                    ).strip()
-                    if not translated:
-                        raise RuntimeError("Qwen3 вернула пустой перевод.")
-                    generation_prompt = preserve_russian_image_intent(prompt, translated)
-                    report(f"Промпт подготовлен: {generation_prompt[:220]}")
-                    report("Перевод готов; освобождаю RAM перед запуском генератора…")
-                finally:
+            temp_paths: list[Path] = []
+            mask_for_task = mask_image
+            pose_for_task: Path | None = None
+            try:
+                if has_cyrillic:
+                    if not self.text_engine:
+                        raise RuntimeError("Для русскоязычных запросов нужен локальный переводчик Qwen3.")
+                    report("Qwen3 переводит русский запрос в английские Danbooru-теги…")
+                    try:
+                        translated = self.text_engine.chat(
+                            [
+                                {"role": "system", "content": IMAGE_PROMPT_TRANSLATION_SYSTEM_PROMPT},
+                                {"role": "user", "content": prompt},
+                            ],
+                            report,
+                        ).strip()
+                        if not translated:
+                            raise RuntimeError("Qwen3 вернула пустой перевод.")
+                        generation_prompt = preserve_russian_image_intent(prompt, translated)
+                    finally:
+                        self.text_engine.stop()
+                elif self.text_engine:
+                    report("Освобождаю RAM: останавливаю текстовую модель…")
                     self.text_engine.stop()
-            elif self.text_engine:
-                report("Освобождаю RAM: останавливаю текстовую модель…")
-                self.text_engine.stop()
 
-            if self.engine._find_cli() is None:
-                self.engine.download_runtime(report)
-            if not self.engine._model_is_ready():
-                self.engine.download_model(report)
-            return self.engine.generate(
-                generation_prompt,
-                source_image=source_image,
-                mask_image=mask_image,
-                strength=strength,
-                steps=25,
-                negative_prompt=negative_prompt,
-                progress=report,
-            )
+                if pose_requested:
+                    generation_prompt = (
+                        f"{generation_prompt}, same adult character, preserve character identity, "
+                        f"{pose_prompt_tags(pose_key)}"
+                    )
+                    pose_dir = DATA_DIR / "source-cache"
+                    pose_dir.mkdir(parents=True, exist_ok=True)
+                    pose_for_task = pose_dir / f"neiro-openpose-{uuid4().hex}.png"
+                    pose_map = render_openpose_map(pose_key)
+                    if not pose_map.save(str(pose_for_task), "PNG"):
+                        raise RuntimeError("Не удалось подготовить карту скелета для ControlNet.")
+                    temp_paths.append(pose_for_task)
+
+                if source_image and mask_for_task is None and (major_edit or pose_requested):
+                    raise RuntimeError("Для этого редактирования сначала нужно создать автоматическую или ручную маску.")
+
+                if self.engine._find_cli() is None:
+                    self.engine.download_runtime(report)
+                if not self.engine._model_is_ready():
+                    self.engine.download_model(report)
+
+                return self.engine.generate(
+                    generation_prompt,
+                    source_image=source_image,
+                    mask_image=mask_for_task,
+                    pose_image=pose_for_task,
+                    strength=strength,
+                    steps=25,
+                    negative_prompt=negative_prompt,
+                    progress=report,
+                )
+            finally:
+                for temporary_path in temp_paths:
+                    temporary_path.unlink(missing_ok=True)
+
 
         self.worker = Worker(task)
         self.worker.progress.connect(self.status.setText)
@@ -505,7 +677,7 @@ class ImageDialog(QDialog):
     def _set_busy(self, busy: bool):
         for widget in (
             self.prepare_button, self.model_combo, self.prompt, self.negative_prompt,
-            self.source_button, self.clear_source_button, self.mask_button,
+            self.source_button, self.clear_source_button, self.mask_button, self.pose_combo,
             self.strength, self.generate_button,
         ):
             widget.setEnabled(not busy)

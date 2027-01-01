@@ -2,6 +2,8 @@ from neiro.image_tools import (
     DEFAULT_NEGATIVE_PROMPT,
     IMG2IMG_DGL,
     MASKED_IMG2IMG_DGL,
+    POSE_TXT2IMG_DGL,
+    POSE_MASKED_IMG2IMG_DGL,
     prepare_source_mask,
     IMAGE_CPU_THREADS,
     IMAGE_CLIP_SKIP,
@@ -20,6 +22,8 @@ from neiro.image_tools import (
     preserve_russian_image_intent,
     is_russian_clothing_removal_request,
     TXT2IMG_DGL,
+    POSE_TXT2IMG_DGL,
+    POSE_MASKED_IMG2IMG_DGL,
 )
 
 
@@ -120,6 +124,14 @@ def test_masked_edit_blends_only_the_selected_source_region():
     assert "tensor::gaussian_blur" in MASKED_IMG2IMG_DGL
     assert "blend_mask = feathered" in MASKED_IMG2IMG_DGL
     assert "tensor::lerp(pixels, image::to_f32(generated, channels = 3), blend_mask)" in MASKED_IMG2IMG_DGL
+    assert "controlnet::load(controlnet_path, family = \"sd1\", wtype = \"q4_K\")" in POSE_TXT2IMG_DGL
+    assert "controlnet::apply" in POSE_TXT2IMG_DGL
+    assert "controlnet::apply" in POSE_MASKED_IMG2IMG_DGL
+    assert "tensor::lerp(pixels, image::to_f32(generated, channels = 3), blend_mask)" in POSE_MASKED_IMG2IMG_DGL
+    assert "controlnet::load(controlnet_path, family = \"sd1\", wtype = \"q4_K\")" in POSE_TXT2IMG_DGL
+    assert "controlnet::apply" in POSE_TXT2IMG_DGL
+    assert "controlnet::apply" in POSE_MASKED_IMG2IMG_DGL
+    assert "tensor::lerp(pixels, image::to_f32(generated, channels = 3), blend_mask)" in POSE_MASKED_IMG2IMG_DGL
 
 
 def test_generation_scripts_use_full_quality_cfg_and_negative_prompt():

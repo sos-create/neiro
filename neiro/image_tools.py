@@ -14,6 +14,10 @@ from PySide6.QtGui import QImage, QImageReader
 from .engines import _download, _safe_extract
 from .paths import BUNDLED_MODELS_DIR, BUNDLED_RUNTIME_DIR, DATA_DIR, GENERATED_DIR, MODELS_DIR, RUNTIME_DIR
 from .safety import low_priority_creation_flags, require_available_memory
+from .pose import (
+    CONTROLNET_MODEL_FILENAME, CONTROLNET_MODEL_SHA256, CONTROLNET_MODEL_URL,
+    POSE_MIN_FREE_RAM_GIB,
+)
 
 Progress = Callable[[str], None]
 
@@ -278,6 +282,106 @@ fn main() {
 }
 '''
 
+POSE_TXT2IMG_DGL = r'''
+var {
+    model_path = "hassakuV1_2.safetensors"
+    controlnet_path = "sd15-openpose-controlnet.safetensors"
+    pose_image_path = "pose.png"
+    output_path = "output/neiro_pose_%05d.png"
+    prompt = "adult, natural elegant full body pose"
+    negative_prompt = "worst quality, low quality, blurry, bad anatomy, bad hands, extra fingers, watermark"
+    seed = 42
+    rng_type = "cpu"
+    width = 512
+    height = 512
+    steps = 25
+    cfg_scale = 7.0
+    scheduler = "discrete"
+    method = "euler_a"
+}
+fn main() {
+    model = load_unet(model_path, family = "sd1", wtype = "q4_K")
+    text = load_text_encoder(model_path, family = "sd1", wtype = "q8_0")
+    vae = load_vae(model_path, family = "sd1")
+    control = controlnet::load(controlnet_path, family = "sd1", wtype = "q4_K")
+    base_pose = image::load(pose_image_path, channels = 3)
+    pose = tensor::interpolate(image::to_f32(base_pose, channels = 3), size = [width, height], axes = [1, 2])
+    positive = controlnet::apply(encode_prompt(text, prompt, width = width, height = height), control, pose, strength = 0.90)
+    negative = controlnet::apply(encode_prompt(text, negative_prompt, width = width, height = height), control, pose, strength = 0.90)
+    pos = predictor(model, positive)
+    neg = predictor(model, negative)
+    guided = cfg(pos, neg, scale = cfg_scale)
+    base = tensor::zeros(latent_shape(vae, width = width, height = height))
+    sigmas = make_sigmas(guided, latent = base, steps = steps, scheduler = scheduler)
+    rng = make_rng(rng_type, seed = seed)
+    start = add_noise(guided, base, tensor::randn_like(base, rng = rng), sigma = sigmas[0])
+    latent = sample(start, sigmas, predict = guided, method = method, rng = rng)
+    generated = vae_decode(vae, unet_to_vae_latents(vae, latent))
+    saved_path = image::save(output_path, generated)
+    return {output_path = saved_path}
+}
+'''
+
+POSE_MASKED_IMG2IMG_DGL = r'''
+var {
+    model_path = "hassakuV1_2.safetensors"
+    controlnet_path = "sd15-openpose-controlnet.safetensors"
+    input_image_path = "input.png"
+    mask_image_path = "mask.png"
+    pose_image_path = "pose.png"
+    output_path = "output/neiro_pose_edit_%05d.png"
+    prompt = "same adult character, preserve face and hairstyle, natural elegant full body pose"
+    negative_prompt = "different character, different face, worst quality, blurry, bad anatomy, bad hands, extra fingers, watermark"
+    seed = 42
+    rng_type = "cpu"
+    steps = 25
+    strength = 0.82
+    cfg_scale = 7.0
+    scheduler = "discrete"
+    method = "euler_a"
+}
+fn slice_sigmas_by_strength(sigmas, strength) {
+    steps = tensor::numel(sigmas) - 1
+    retained = math::min(math::floor(steps * strength) + 1, steps)
+    return sigmas[steps - retained:]
+}
+fn main() {
+    input_image = image::load(input_image_path)
+    mask_image = image::load(mask_image_path, channels = 3)
+    pose_image = image::load(pose_image_path, channels = 3)
+    shape = tensor::shape(input_image)
+    width = shape[1]
+    height = shape[2]
+    model = load_unet(model_path, family = "sd1", wtype = "q4_K")
+    text = load_text_encoder(model_path, family = "sd1", wtype = "q8_0")
+    vae = load_vae(model_path, family = "sd1")
+    control = controlnet::load(controlnet_path, family = "sd1", wtype = "q4_K")
+    pixels = image::to_f32(input_image, channels = 3)
+    gray = tensor::grayscale(mask_image, axis = 0)
+    binary_mask = tensor::threshold(gray, threshold = 128, low = 0, high = 255)
+    region = tensor::interpolate(binary_mask, size = [width, height], axes = [1, 2], mode = "nearest_exact")
+    feathered = tensor::gaussian_blur(image::to_f32(region), radius = 6, sigma = 3.0)
+    blend_mask = feathered
+    pose = tensor::interpolate(image::to_f32(pose_image, channels = 3), size = [width, height], axes = [1, 2])
+    encode_rng = make_rng(rng_type, seed = seed)
+    base = vae_to_unet_latents(vae, vae_encode(vae, pixels, rng = encode_rng))
+    positive = controlnet::apply(encode_prompt(text, prompt, width = width, height = height), control, pose, strength = 0.90)
+    negative = controlnet::apply(encode_prompt(text, negative_prompt, width = width, height = height), control, pose, strength = 0.90)
+    pos = predictor(model, positive)
+    neg = predictor(model, negative)
+    guided = cfg(pos, neg, scale = cfg_scale)
+    full_sigmas = make_sigmas(guided, latent = base, steps = steps, scheduler = scheduler)
+    sigmas = slice_sigmas_by_strength(full_sigmas, strength)
+    rng = make_rng(rng_type, seed = seed)
+    start = add_noise(guided, base, tensor::randn_like(base, rng = rng), sigma = sigmas[0])
+    latent = sample(start, sigmas, predict = guided, method = method, rng = rng)
+    generated = vae_decode(vae, unet_to_vae_latents(vae, latent))
+    result = tensor::lerp(pixels, image::to_f32(generated, channels = 3), blend_mask)
+    saved_path = image::save(output_path, result)
+    return {output_path = saved_path}
+}
+'''
+
 def prepare_source_image(source: str | Path) -> tuple[Path, bool]:
     """Validate and downscale source images before the diffusion process reads them."""
     source_path = Path(source).expanduser().resolve()
@@ -371,6 +475,7 @@ class ImageEngine:
             if bundled_runtime.exists() and any(bundled_runtime.rglob("sd-cli.exe"))
             else RUNTIME_DIR / "stable-diffusion"
         )
+        self.controlnet_path = MODELS_DIR / "controlnet" / CONTROLNET_MODEL_FILENAME
 
     @property
     def model_info(self) -> dict[str, str]:
@@ -427,6 +532,22 @@ class ImageEngine:
         if progress:
             progress(f"{info['name']} загружена и проверена по SHA256.")
 
+    def download_controlnet(self, progress: Progress | None = None) -> Path:
+        self.controlnet_path.parent.mkdir(parents=True, exist_ok=True)
+        if not self.controlnet_path.is_file():
+            require_available_memory("загрузка и подготовка управления позой", POSE_MIN_FREE_RAM_GIB)
+            if progress:
+                progress("Скачивание OpenPose ControlNet для изменения позы (~1,45 ГБ)…")
+            _download(
+                CONTROLNET_MODEL_URL,
+                self.controlnet_path,
+                CONTROLNET_MODEL_SHA256,
+                progress,
+            )
+        if not self.controlnet_path.is_file():
+            raise RuntimeError("Модель OpenPose ControlNet не скачалась.")
+        return self.controlnet_path
+
     def active_model(self) -> Path:
         if not self._model_is_ready():
             raise RuntimeError(f"Сначала скачай выбранную модель {self.model_name}.")
@@ -441,6 +562,7 @@ class ImageEngine:
         prompt: str,
         source_image: str | Path | None = None,
         mask_image: str | Path | None = None,
+        pose_image: str | Path | None = None,
         strength: float = 0.45,
         steps: int = IMAGE_STEPS,
         negative_prompt: str = DEFAULT_NEGATIVE_PROMPT,
@@ -452,15 +574,28 @@ class ImageEngine:
             raise ValueError("Введите описание изображения.")
         if mask_image is not None and source_image is None:
             raise ValueError("Для маски необходимо выбрать исходное изображение.")
+        if pose_image is not None and source_image is not None and mask_image is None:
+            raise ValueError("Для изменения позы на исходном изображении нужна маска персонажа.")
         cli = self._find_cli()
         if cli is None:
             raise RuntimeError("Сначала скачайте CPU-движок изображений.")
-        require_available_memory("генерация изображений", IMAGE_MIN_FREE_RAM_GIB)
+        if pose_image is not None:
+            require_available_memory("генерация с управлением позой", POSE_MIN_FREE_RAM_GIB)
+            controlnet_path = self.download_controlnet(progress)
+        else:
+            controlnet_path = None
+            require_available_memory("генерация изображений", IMAGE_MIN_FREE_RAM_GIB)
         model = self.active_model()
         stamp = time.strftime("%Y%m%d-%H%M%S")
         job_id = uuid4().hex[:8]
         GENERATED_DIR.mkdir(parents=True, exist_ok=True)
-        if mask_image is not None:
+        if pose_image is not None and source_image is not None:
+            script_source = POSE_MASKED_IMG2IMG_DGL
+            script_name = "pose-masked-img2img.dgl"
+        elif pose_image is not None:
+            script_source = POSE_TXT2IMG_DGL
+            script_name = "pose-txt2img.dgl"
+        elif mask_image is not None:
             script_source = MASKED_IMG2IMG_DGL
             script_name = "masked-img2img.dgl"
         elif source_image is not None:
@@ -482,7 +617,9 @@ class ImageEngine:
         try:
             args = [
                 str(cli), "-M", "dgl", "--script", str(script),
-                "--threads", str(IMAGE_CPU_THREADS), "--max-ram", "3.5", "--disable-prefetch", "--clip-skip", str(IMAGE_CLIP_SKIP),
+                "--threads", str(IMAGE_CPU_THREADS),
+                "--max-ram", "4.5" if pose_image is not None else "3.5",
+                "--disable-prefetch", "--clip-skip", str(IMAGE_CLIP_SKIP),
                 "--dgl-arg", f"model_path={model.as_posix()}",
                 "--dgl-arg", f"output_path={output_pattern}",
                 "--dgl-arg", f"prompt={prompt}",
@@ -494,6 +631,11 @@ class ImageEngine:
                 "--dgl-arg", "rng_type=cpu",
                 "--dgl-arg", f"seed={int(time.time() * 1000) % 2147483647}",
             ]
+            if pose_image is not None and controlnet_path is not None:
+                args.extend([
+                    "--dgl-arg", f"controlnet_path={controlnet_path.as_posix()}",
+                    "--dgl-arg", f"pose_image_path={Path(pose_image).resolve().as_posix()}",
+                ])
             if source_image:
                 prepared_source, cleanup_source = prepare_source_image(source_image)
                 args.extend([
@@ -505,10 +647,13 @@ class ImageEngine:
                     args.extend(["--dgl-arg", f"mask_image_path={prepared_mask.as_posix()}"])
             if progress:
                 task = "редактирование" if source_image else "генерация"
-                scope = "только выделенная кистью область; остальная картинка сохраняется" if mask_image else "вся картинка"
+                scope = "область персонажа; фон за маской сохраняется" if pose_image and mask_image else (
+                    "только область одежды; лицо и фон сохраняются" if mask_image else "вся картинка"
+                )
+                extra = " + ControlNet Q4_K (скачан отдельно)" if pose_image else ""
                 progress(
                     f"{task.capitalize()} {self.model_name} на CPU: {scope}, до 512×512, {effective_steps} шагов, "
-                    "Q4_K U-Net / Q8_0 текстовый энкодер. На N150 генерация может занять 10–15 минут или дольше…"
+                    f"Q4_K U-Net / Q8_0 text encoder{extra}. На N150 обработка может быть медленной…"
                 )
             completed = subprocess.run(
                 args, cwd=DATA_DIR, text=True, capture_output=True,

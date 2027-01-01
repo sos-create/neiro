@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import gc
 import tempfile
 from pathlib import Path
 import struct
@@ -20,12 +21,16 @@ from neiro.image_tools import (
     ImageEngine,
     IMG2IMG_DGL,
     MASKED_IMG2IMG_DGL,
+    POSE_TXT2IMG_DGL,
+    POSE_MASKED_IMG2IMG_DGL,
     SD_MODEL_FILENAME,
     IMAGE_PROMPT_TRANSLATION_SYSTEM_PROMPT,
     preserve_russian_image_intent,
     TXT2IMG_DGL,
 )
 from neiro.safety import memory_snapshot
+from neiro.pose import render_openpose_map, select_pose_preset
+from neiro.vision import ClothingParser
 
 
 BUNDLE = ROOT / "bundle"
@@ -43,6 +48,7 @@ def main() -> None:
         work = Path(temp)
         import neiro.engines as engines_module
         import neiro.image_tools as image_module
+        import neiro.vision as vision_module
 
         engines_module.DATA_DIR = work / "data"
         engines_module.DATA_DIR.mkdir(parents=True, exist_ok=True)
@@ -50,6 +56,7 @@ def main() -> None:
         image_module.GENERATED_DIR = work / "generated"
         image_module.GENERATED_DIR.mkdir(parents=True, exist_ok=True)
         image_module.MODELS_DIR = work / "user-models"
+        vision_module.MODELS_DIR = image_module.MODELS_DIR
 
         # First test the text model and shut it down before image inference.
         text_model = MODELS / MODEL_FILENAME
@@ -108,6 +115,8 @@ def main() -> None:
             ("neiro-check-txt2img.dgl", TXT2IMG_DGL),
             ("neiro-check-img2img.dgl", IMG2IMG_DGL),
             ("neiro-check-masked-img2img.dgl", MASKED_IMG2IMG_DGL),
+            ("neiro-check-pose-txt2img.dgl", POSE_TXT2IMG_DGL),
+            ("neiro-check-pose-masked-img2img.dgl", POSE_MASKED_IMG2IMG_DGL),
         ):
             script_path = engines_module.DATA_DIR / script_name
             script_path.write_text(script_source, encoding="utf-8")
@@ -136,6 +145,28 @@ def main() -> None:
         if max(width, height) > 512:
             raise RuntimeError(f"Image exceeds the 512px resource cap: {width}x{height}")
         print(f"[image] inference OK: {width}x{height}, {len(payload)} bytes")
+
+        # Exercise the optional clothing parser with its pinned INT8 ONNX weights.
+        parser = ClothingParser()
+        parsed = parser.label_map(QImage(str(image)), lambda message: print(f"[vision] {message}"))
+        if parsed.shape != (512, 512) or int(parsed.max()) > 17:
+            raise RuntimeError(f"SCHP ATR-18 returned an invalid label map: {parsed.shape}")
+        print(f"[vision] SCHP ATR-18 inference OK: shape={parsed.shape}, labels={len(set(parsed.reshape(-1).tolist()))}")
+        del parser, parsed
+        gc.collect()
+
+        # The pose preset maps must render usable OpenPose hints at the model size.
+        pose_key = select_pose_preset("Сделай красивую сексуальную позу")
+        if pose_key != "sensual_standing":
+            raise RuntimeError(f"Pose intent was mapped incorrectly: {pose_key}")
+        pose_map = render_openpose_map(pose_key)
+        pose_file = work / "openpose-hint.png"
+        if pose_map.size().width() != 512 or not pose_map.save(str(pose_file), "PNG"):
+            raise RuntimeError("OpenPose hint generation failed")
+        if pose_map.isNull():
+            raise RuntimeError("OpenPose hint is empty")
+        print(f"[pose] OpenPose preset OK: {pose_key}")
+
 
         edited = image_engine.generate(
             "keep the same apple, shape and composition; make the studio light softer",
@@ -203,7 +234,7 @@ def main() -> None:
             raise RuntimeError(f"AOM3A1 output exceeds the 512px resource cap: {aom_width}x{aom_height}")
         print(f"[AOM3A1] inference OK: {aom_width}x{aom_height}, {len(aom_payload)} bytes")
 
-    print("Neiro text, Russian prompt translation, Hassaku, AOM3A1, full img2img and mask-scoped img2img tests passed.")
+    print("Neiro text, Russian prompt translation, Hassaku, AOM3A1, SCHP clothing analysis, OpenPose maps, and masked img2img tests passed.")
 
 
 if __name__ == "__main__":

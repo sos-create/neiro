@@ -49,7 +49,7 @@ def test_image_dialog_renders_controls_and_safe_mode(qapp, tmp_path, monkeypatch
 
     for widget_name in (
         "model_status", "model_combo", "prepare_button", "prompt", "negative_prompt",
-        "source_button", "clear_source_button", "mask_button", "mask_label", "strength",
+        "source_button", "clear_source_button", "mask_button", "mask_label", "pose_combo", "strength",
         "preview", "status", "generate_button", "save_button",
     ):
         assert getattr(dialog, widget_name).isVisible(), f"{widget_name} is not visible"
@@ -59,6 +59,7 @@ def test_image_dialog_renders_controls_and_safe_mode(qapp, tmp_path, monkeypatch
     assert not hasattr(dialog, "custom_button")
     assert "AbyssOrangeMix3 A1" in dialog.model_status.text()
     assert dialog.model_combo.currentData() == "aom3a1"
+    assert dialog.pose_combo.currentData() == "auto"
     assert not dialog.mask_button.isEnabled()
     assert not dialog.save_button.isEnabled()
     dialog.close()
@@ -75,7 +76,7 @@ def test_mask_canvas_tracks_brush_strokes_and_can_clear(qapp):
     assert not canvas.has_mask()
     path = QPainterPath(QPointF(40, 40))
     path.lineTo(QPointF(120, 120))
-    canvas.strokes.append((path, 24))
+    canvas.strokes.append((path, 24, True))
     canvas.redraw_mask()
     assert canvas.has_mask()
     canvas.clear_mask()
@@ -89,7 +90,9 @@ def test_busy_state_disables_image_actions_and_restores_them(qapp, tmp_path, mon
     assert not dialog.generate_button.isEnabled()
     assert not dialog.prompt.isEnabled()
     assert not dialog.model_combo.isEnabled()
+    assert not dialog.pose_combo.isEnabled()
     dialog._set_busy(False)
     assert dialog.generate_button.isEnabled()
     assert dialog.prompt.isEnabled()
+    assert dialog.pose_combo.isEnabled()
     dialog.close()
