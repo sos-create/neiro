@@ -47,24 +47,41 @@ MODEL_FILES = (
 ANIMA_LICENSE_REPO = "https://huggingface.co/Pentium95/Anima-Turbo-v1.2-GGUF"
 ANIMA_LICENSE_REVISION = "3fa3bdb6c237cd3abcdc0087e163ed4effe10db1"
 ANIMA_QUANT_REPO = "https://huggingface.co/ifsin/Anima-Aesthetic"
-COMPLIANCE_DOCUMENTS = (
-    (
-        "LICENSE-ANIMA-CircleStone.md",
-        f"{ANIMA_LICENSE_REPO}/resolve/{ANIMA_LICENSE_REVISION}/LICENSE.md",
-        ("CircleStone Labs Non-Commercial License v1.2", "3. Distribution", "2(e)"),
-        10_000,
-    ),
-    (
-        "NOTICE-ANIMA.txt",
-        f"{ANIMA_QUANT_REPO}/resolve/main/README.md",
-        (
-            "A ready-to-use file set for Anima Aesthetic 1.1",
-            "These are conversions of other people's work.",
-            "not endorsed by CircleStone Labs",
-        ),
-        500,
-    ),
+LICENSE_DOCUMENT = (
+    "LICENSE-ANIMA-CircleStone.md",
+    f"{ANIMA_LICENSE_REPO}/resolve/{ANIMA_LICENSE_REVISION}/LICENSE.md",
+    ("CircleStone Labs Non-Commercial License v1.2", "3. Distribution", "2(e)"),
+    10_000,
 )
+NOTICE_FILENAME = "NOTICE-ANIMA.txt"
+NOTICE_TEXT = """Neiro model provenance and attribution
+
+This installation includes third-party GGUF conversions from:
+https://huggingface.co/ifsin/Anima-Aesthetic
+
+Included files:
+- Anima Aesthetic 1.1 Q4_K diffusion model, converted from Anima by CircleStone Labs.
+- Qwen3-0.6B-Base Q8_0 text encoder.
+- Qwen Image VAE F16 image decoder.
+
+These GGUF files are conversions of other people's work. They are not official
+releases and are not endorsed by CircleStone Labs, the Turbo LoRA author, or NVIDIA.
+The Anima Aesthetic model and its derivatives are subject to the CircleStone Labs
+Non-Commercial License v1.2. As a derivative of NVIDIA Cosmos-Predict2, Anima is
+also subject to the NVIDIA Open Model License Agreement. The non-commercial
+restriction applies to the model weights; consult the original license and model
+card for the terms applicable to generated images and all other use.
+
+Upstream source and model card:
+https://huggingface.co/ifsin/Anima-Aesthetic
+https://huggingface.co/circlestone-labs/Anima
+
+Original Anima license:
+https://huggingface.co/circlestone-labs/Anima
+
+Quantized model checksum manifest:
+https://huggingface.co/ifsin/Anima-Aesthetic/blob/main/SHA256SUMS
+"""
 
 
 def fetch_file(name: str, url: str, sha: str, minimum_bytes: int) -> Path:
@@ -80,40 +97,62 @@ def fetch_file(name: str, url: str, sha: str, minimum_bytes: int) -> Path:
 
 
 def prepare_compliance_documents() -> None:
-    """Bundle the upstream full license and attribution notice for model redistribution."""
-    for filename, url, markers, minimum_bytes in COMPLIANCE_DOCUMENTS:
-        destination = BUNDLE / filename
-        if not destination.is_file() or destination.stat().st_size < minimum_bytes:
-            print(f"Downloading required model compliance document: {filename}")
-            request = urllib.request.Request(
-                url,
-                headers={"User-Agent": "Neiro-build/1.0 (model-license-compliance)"},
-            )
-            with urllib.request.urlopen(request, timeout=60) as response:
-                payload = response.read()
-            document = payload.decode("utf-8-sig")
-            missing = [marker for marker in markers if marker not in document]
-            if len(payload) < minimum_bytes or missing:
-                raise RuntimeError(
-                    f"Upstream compliance document {filename} failed validation; "
-                    f"missing markers: {missing}"
-                )
-            temporary = destination.with_suffix(destination.suffix + ".part")
-            try:
-                temporary.write_bytes(payload)
-                temporary.replace(destination)
-            finally:
-                temporary.unlink(missing_ok=True)
-
-        document = destination.read_text(encoding="utf-8-sig")
+    """Bundle and validate the upstream model license plus a deterministic provenance notice."""
+    filename, url, markers, minimum_bytes = LICENSE_DOCUMENT
+    destination = BUNDLE / filename
+    if not destination.is_file() or destination.stat().st_size < minimum_bytes:
+        print(f"Downloading required model license: {filename}")
+        request = urllib.request.Request(
+            url,
+            headers={"User-Agent": "Neiro-build/1.0 (model-license-compliance)"},
+        )
+        with urllib.request.urlopen(request, timeout=60) as response:
+            payload = response.read()
+        document = payload.decode("utf-8-sig")
         missing = [marker for marker in markers if marker not in document]
-        if destination.stat().st_size < minimum_bytes or missing:
+        if len(payload) < minimum_bytes or missing:
             raise RuntimeError(
-                f"Bundled compliance document {filename} is incomplete; "
-                f"missing markers: {missing}"
+                f"Upstream license {filename} failed validation; missing markers: {missing}"
             )
-        print(f"Validated and bundled: {filename}")
+        temporary = destination.with_suffix(destination.suffix + ".part")
+        try:
+            temporary.write_bytes(payload)
+            temporary.replace(destination)
+        finally:
+            temporary.unlink(missing_ok=True)
 
+    document = destination.read_text(encoding="utf-8-sig")
+    missing = [marker for marker in markers if marker not in document]
+    if destination.stat().st_size < minimum_bytes or missing:
+        raise RuntimeError(
+            f"Bundled model license {filename} is incomplete; missing markers: {missing}"
+        )
+    print(f"Validated and bundled: {filename}")
+
+    notice = BUNDLE / NOTICE_FILENAME
+    temporary = notice.with_suffix(notice.suffix + ".part")
+    try:
+        temporary.write_text(NOTICE_TEXT, encoding="utf-8")
+        temporary.replace(notice)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+    notice_text = notice.read_text(encoding="utf-8")
+    required_notice = (
+        ANIMA_QUANT_REPO,
+        "Anima Aesthetic 1.1 Q4_K",
+        "Qwen3-0.6B-Base Q8_0",
+        "Qwen Image VAE F16",
+        "not endorsed by CircleStone Labs",
+        "CircleStone Labs Non-Commercial License v1.2",
+        "NVIDIA Open Model License Agreement",
+    )
+    missing_notice = [marker for marker in required_notice if marker not in notice_text]
+    if notice.stat().st_size < 500 or missing_notice:
+        raise RuntimeError(
+            f"Generated provenance notice failed validation; missing markers: {missing_notice}"
+        )
+    print(f"Generated and validated: {NOTICE_FILENAME}")
 
 def prepare_runtime() -> None:
     executable = list(RUNTIME.rglob("sd-cli.exe")) if RUNTIME.exists() else []
