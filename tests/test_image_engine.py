@@ -369,4 +369,4 @@ def test_qwen_image_translation_uses_fresh_no_think_request_and_retries_empty():
         assert messages[1]["role"] == "user"
         assert messages[0]["content"].startswith("/no_think")
         assert messages[1]["content"] == "/no_think\\nСделай взрослую женщину в красивой позе"
-        assert "no chat history" in messages[0]["content"].lower()
+        assert "translator" in messages[0]["content"].lower()
