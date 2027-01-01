@@ -142,6 +142,8 @@ var {
     rng_type = "cpu"
     steps = 8
     strength = 0.55
+    width = 512
+    height = 512
     cfg_scale = 1.0
     method = "euler"
     scheduler = "discrete"
@@ -192,6 +194,8 @@ var {
     rng_type = "cpu"
     steps = 8
     strength = 0.72
+    width = 512
+    height = 512
     cfg_scale = 1.0
     method = "euler"
     scheduler = "discrete"
