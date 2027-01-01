@@ -285,7 +285,7 @@ fn main() {
 POSE_TXT2IMG_DGL = r'''
 var {
     model_path = "hassakuV1_2.safetensors"
-    controlnet_path = "sd15-openpose-controlnet.safetensors"
+    controlnet_path = "control_openpose-fp16.safetensors"
     pose_image_path = "pose.png"
     output_path = "output/neiro_pose_%05d.png"
     prompt = "adult, natural elegant full body pose"
@@ -326,7 +326,7 @@ fn main() {
 POSE_MASKED_IMG2IMG_DGL = r'''
 var {
     model_path = "hassakuV1_2.safetensors"
-    controlnet_path = "sd15-openpose-controlnet.safetensors"
+    controlnet_path = "control_openpose-fp16.safetensors"
     input_image_path = "input.png"
     mask_image_path = "mask.png"
     pose_image_path = "pose.png"
@@ -539,7 +539,7 @@ class ImageEngine:
         if not self.controlnet_path.is_file():
             require_available_memory("загрузка и подготовка управления позой", POSE_MIN_FREE_RAM_GIB)
             if progress:
-                progress("Скачивание OpenPose ControlNet для изменения позы (~1,45 ГБ)…")
+                progress("Скачивание OpenPose ControlNet для изменения позы (~0,72 ГБ)…")
             _download(
                 CONTROLNET_MODEL_URL,
                 self.controlnet_path,
