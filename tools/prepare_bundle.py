@@ -4,126 +4,118 @@ import shutil
 import sys
 from pathlib import Path
 
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 if hasattr(sys.stderr, "reconfigure"):
     sys.stderr.reconfigure(encoding="utf-8", errors="replace")
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
-
-from neiro.engines import (
-    LLAMA_SHA256,
-    LLAMA_URL,
-    MODEL_FILENAME,
-    MODEL_SHA256,
-    MODEL_URL,
-    _download,
-    _safe_extract,
-)
 from neiro.image_tools import (
-    SD_MODEL_NAME,
-    SD_MODEL_REPO,
-    SD_MODEL_FILENAME,
-    SD_MODEL_URL,
-    SD_MODEL_SHA256,
-    SD_MODEL_DIRNAME,
-    SD_SHA256,
+    ANIMA_MODEL_DIR,
+    ANIMA_MODEL_FILENAME,
+    ANIMA_MODEL_URL,
+    ANIMA_MODEL_SHA256,
+    ANIMA_TEXT_FILENAME,
+    ANIMA_TEXT_URL,
+    ANIMA_TEXT_SHA256,
+    ANIMA_TEXT_BYTES,
+    ANIMA_VAE_FILENAME,
+    ANIMA_VAE_URL,
+    ANIMA_VAE_SHA256,
+    ANIMA_VAE_BYTES,
     SD_URL,
+    SD_SHA256,
+    SD_RELEASE,
 )
-from neiro.translator import (
-    TRANSLATOR_REPO,
-    TRANSLATOR_REVISION,
-    TRANSLATOR_DIRNAME,
-    TRANSLATOR_REQUIRED_FILES,
-    OfflinePromptTranslator,
-)
+from neiro.engines import _download, _safe_extract
+from neiro.safety import disk_snapshot, GIB
 
 BUNDLE = ROOT / "bundle"
-MODELS = BUNDLE / "models"
-RUNTIME = BUNDLE / "runtime"
+MODELS = BUNDLE / "models" / "anima"
+RUNTIME = BUNDLE / "runtime" / "stable-diffusion"
+
+MODEL_FILES = (
+    (ANIMA_MODEL_FILENAME, ANIMA_MODEL_URL, ANIMA_MODEL_SHA256, 1_000_000_000),
+    (ANIMA_TEXT_FILENAME, ANIMA_TEXT_URL, ANIMA_TEXT_SHA256, ANIMA_TEXT_BYTES),
+    (ANIMA_VAE_FILENAME, ANIMA_VAE_URL, ANIMA_VAE_SHA256, ANIMA_VAE_BYTES),
+)
 
 
-def extract_runtime(url: str, sha256: str, folder: str, executable: str) -> None:
-    target = RUNTIME / folder
-    if target.exists() and any(target.rglob(executable)):
-        print(f"{folder}: already prepared")
+def fetch_file(name: str, url: str, sha: str, minimum_bytes: int) -> Path:
+    destination = MODELS / name
+    if destination.exists() and destination.stat().st_size < minimum_bytes:
+        destination.unlink()
+    if not destination.is_file():
+        print(f"Downloading Anima component: {name}")
+        _download(url, destination, sha, lambda message: print(f"  {message}"))
+    if not destination.is_file() or destination.stat().st_size < minimum_bytes:
+        raise RuntimeError(f"Anima component is incomplete or too small: {name}")
+    return destination
+
+
+def prepare_runtime() -> None:
+    executable = list(RUNTIME.rglob("sd-cli.exe")) if RUNTIME.exists() else []
+    if executable:
+        print(f"stable-diffusion.cpp {SD_RELEASE}: already prepared")
         return
-    archive = BUNDLE / f"{folder}.zip"
-    staging = BUNDLE / f"{folder}-extract"
-    print(f"Downloading {folder} CPU runtime...")
-    _download(url, archive, sha256)
+    archive = BUNDLE / "stable-diffusion-cpu.zip"
+    staging = BUNDLE / "stable-diffusion-extract"
+    print(f"Downloading stable-diffusion.cpp {SD_RELEASE} Windows CPU runtime…")
+    _download(SD_URL, archive, SD_SHA256, lambda message: print(f"  {message}"))
     shutil.rmtree(staging, ignore_errors=True)
     _safe_extract(archive, staging)
-    shutil.rmtree(target, ignore_errors=True)
-    staging.replace(target)
+    shutil.rmtree(RUNTIME, ignore_errors=True)
+    RUNTIME.parent.mkdir(parents=True, exist_ok=True)
+    source = staging
+    nested = list(staging.rglob("sd-cli.exe"))
+    if not nested:
+        raise RuntimeError("sd-cli.exe is absent from the Windows CPU runtime archive")
+    binary_dir = nested[0].parent
+    if binary_dir != staging:
+        source = binary_dir
+    shutil.copytree(source, RUNTIME, dirs_exist_ok=True)
     archive.unlink(missing_ok=True)
-    if not any(target.rglob(executable)):
-        raise RuntimeError(f"{executable} was not found in {folder} archive")
+    shutil.rmtree(staging, ignore_errors=True)
+    if not list(RUNTIME.rglob("sd-cli.exe")):
+        raise RuntimeError("Failed to prepare sd-cli.exe")
 
 
 def main() -> None:
     BUNDLE.mkdir(parents=True, exist_ok=True)
+    free = disk_snapshot(ROOT).free_gib
+    if free < 8.0:
+        raise RuntimeError(
+            f"CI workspace has only {free:.1f} GiB free; 8 GiB is required to build the installer safely."
+        )
     MODELS.mkdir(parents=True, exist_ok=True)
-    RUNTIME.mkdir(parents=True, exist_ok=True)
+    for name, url, sha, minimum_bytes in MODEL_FILES:
+        fetch_file(name, url, sha, minimum_bytes)
+    prepare_runtime()
 
-    # Keep exactly one Hassaku image checkpoint and remove legacy DreamShaper assets.
-    shutil.rmtree(MODELS / "sd15-uncensored-photoreal", ignore_errors=True)
-    shutil.rmtree(MODELS / "dreamshaper-8", ignore_errors=True)
-    shutil.rmtree(MODELS / "meinamix-meina-v11", ignore_errors=True)
-    shutil.rmtree(MODELS / "loras", ignore_errors=True)
-    (MODELS / "checkpoints" / "DreamShaper_8_pruned.safetensors").unlink(missing_ok=True)
-    image_checkpoint = MODELS / "checkpoints" / SD_MODEL_FILENAME
-    image_checkpoint.parent.mkdir(parents=True, exist_ok=True)
-    if not image_checkpoint.is_file():
-        print(f"Downloading {SD_MODEL_NAME} from {SD_MODEL_REPO}...")
-        _download(SD_MODEL_URL, image_checkpoint, SD_MODEL_SHA256)
-    if not image_checkpoint.is_file():
-        raise RuntimeError("Hassaku v1.2 checkpoint is missing")
-    if image_checkpoint.stat().st_size < 2_000_000_000:
-        raise RuntimeError("Hassaku v1.2 checkpoint is unexpectedly small")
-
-    text_model = MODELS / MODEL_FILENAME
-    if not text_model.is_file():
-        _download(MODEL_URL, text_model, MODEL_SHA256)
-
-    extract_runtime(SD_URL, SD_SHA256, "stable-diffusion", "sd-cli.exe")
-    extract_runtime(LLAMA_URL, LLAMA_SHA256, "llama", "llama-server.exe")
-
-    # Dedicated MT weights are small enough to ship inside the single-file installer.
-    translator = OfflinePromptTranslator(model_dir=MODELS / TRANSLATOR_DIRNAME)
-    translator.prepare(lambda message: print(f"Translator: {message}"))
+    required = [MODELS / item[0] for item in MODEL_FILES]
+    missing = [path.name for path in required if not path.is_file()]
+    if missing:
+        raise RuntimeError("Missing Anima components: " + ", ".join(missing))
 
     metadata = BUNDLE / "MODEL_SOURCES.txt"
     metadata.write_text(
-        "Neiro offline bundle\\n"
-        f"Image model: {SD_MODEL_NAME} ({SD_MODEL_REPO})\\n"
-        f"Image model file: {SD_MODEL_FILENAME}\\n"
-        f"Image model SHA256: {SD_MODEL_SHA256}\\n"
-        "Image model license: check the original creator terms on Civitai model 2583, version 62528.\\n"
-        f"Text model: {MODEL_URL}\\n"
-        "Text model license and usage conditions: see the publisher's model card.\\n"
-        f"Russian-English translation model: {TRANSLATOR_REPO} @ {TRANSLATOR_REVISION}\\n"
-        "Translation model license: Apache-2.0; see the upstream model card and attribution.\\n"
-        "CPU runtimes: stable-diffusion.cpp, llama.cpp, and CTranslate2; see their upstream licenses.\\n",
+        "Neiro image engine: Anima Turbo v1.2 Q4_K (single native Russian-prompt generator)\\n"
+        f"Diffusion model: {ANIMA_MODEL_URL}\\n"
+        f"Diffusion SHA256: {ANIMA_MODEL_SHA256}\\n"
+        f"Text encoder: {ANIMA_TEXT_URL}\\n"
+        f"Text encoder SHA256: {ANIMA_TEXT_SHA256}\\n"
+        f"VAE: {ANIMA_VAE_URL}\\n"
+        f"VAE SHA256: {ANIMA_VAE_SHA256}\\n"
+        f"CPU runtime: {SD_URL}\\n"
+        f"CPU runtime SHA256: {SD_SHA256}\\n"
+        "The Anima model is licensed under CircleStone Labs Non-Commercial License v1.2.\\n",
         encoding="utf-8",
     )
-
-    required = [image_checkpoint, text_model] + [
-        MODELS / TRANSLATOR_DIRNAME / name
-        for name in TRANSLATOR_REQUIRED_FILES
-    ]
-    missing_files = [str(path.relative_to(BUNDLE)) for path in required if not path.is_file()]
-    if missing_files:
-        raise RuntimeError("Bundle validation failed: " + ", ".join(missing_files))
-
     total = sum(path.stat().st_size for path in BUNDLE.rglob("*") if path.is_file())
-    image_models = list((MODELS / "checkpoints").glob("*.safetensors")) + list((MODELS / "checkpoints").glob("*.ckpt"))
-    if len(image_models) != 1 or image_models[0].name != SD_MODEL_FILENAME:
-        raise RuntimeError(f"Expected exactly one image model, found: {[p.name for p in image_models]}")
-    print(f"Offline payload ready: {total / (1024 ** 3):.2f} GiB")
-    print(f"One image model bundled: {SD_MODEL_NAME}")
-    print("Both generation models, the Opus-MT translator, and CPU runtimes are included; optional ControlNet downloads on first pose edit.")
+    print(f"Anima bundle ready: {total / GIB:.2f} GiB")
+    print("Bundled: Anima Turbo v1.2 Q4_K + native Qwen3-0.6B encoder + Qwen Image VAE + Windows CPU runtime.")
+    print("No separate translator, chat model, SCHP, or ControlNet is included.")
 
 
 if __name__ == "__main__":
