@@ -134,13 +134,9 @@ def run_in_memory_limited_job(
     memory_limit_gib: float = 6.0,
     creationflags: int = 0,
 ):
-    """Run a child process with a Windows Job Object process-commit limit.
-
-    On Windows the child starts suspended, is assigned to the job, and only then
-    resumes. On other platforms it runs normally; stable-diffusion.cpp's own
-    --max-ram budget remains in force on all platforms.
-    """
+    """Start a child suspended, assign a Windows Job Object RAM cap, then resume it."""
     import subprocess
+    import tempfile
 
     if os.name != "nt":
         return subprocess.run(
@@ -149,7 +145,8 @@ def run_in_memory_limited_job(
             creationflags=creationflags,
         )
 
-    import ctypes
+    import _winapi
+    import msvcrt
     from ctypes import wintypes
 
     class BASIC_LIMIT_INFORMATION(ctypes.Structure):
@@ -196,59 +193,104 @@ def run_in_memory_limited_job(
     kernel32.AssignProcessToJobObject.restype = wintypes.BOOL
     kernel32.ResumeThread.argtypes = [wintypes.HANDLE]
     kernel32.ResumeThread.restype = wintypes.DWORD
+    kernel32.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+    kernel32.WaitForSingleObject.restype = wintypes.DWORD
+    kernel32.GetExitCodeProcess.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
+    kernel32.GetExitCodeProcess.restype = wintypes.BOOL
+    kernel32.TerminateProcess.argtypes = [wintypes.HANDLE, wintypes.UINT]
+    kernel32.TerminateProcess.restype = wintypes.BOOL
     kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
     kernel32.CloseHandle.restype = wintypes.BOOL
 
     job = kernel32.CreateJobObjectW(None, None)
     if not job:
         raise ctypes.WinError(ctypes.get_last_error())
-    limit = EXTENDED_LIMIT_INFORMATION()
-    limit.BasicLimitInformation.LimitFlags = 0x00000100 | 0x00002000  # PROCESS_MEMORY | KILL_ON_JOB_CLOSE
-    limit.ProcessMemoryLimit = int(memory_limit_gib * GIB)
-    if not kernel32.SetInformationJobObject(
-        job, 9, ctypes.byref(limit), ctypes.sizeof(limit)
-    ):
-        error = ctypes.WinError(ctypes.get_last_error())
-        kernel32.CloseHandle(job)
-        raise RuntimeError(f"Не удалось задать лимит RAM {memory_limit_gib:.1f} ГБ: {error}")
 
-    suspended_flag = 0x00000004  # CREATE_SUSPENDED
-    child = None
+    process_handle = None
+    thread_handle = None
+    nul_fd = None
+    log_path: str | None = None
+    log_file = None
     try:
-        child = subprocess.Popen(
-            args,
-            cwd=cwd,
-            text=True,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            encoding="utf-8",
-            errors="replace",
-            creationflags=creationflags | suspended_flag,
+        limit = EXTENDED_LIMIT_INFORMATION()
+        # JOB_OBJECT_LIMIT_PROCESS_MEMORY + JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+        limit.BasicLimitInformation.LimitFlags = 0x00000100 | 0x00002000
+        limit.ProcessMemoryLimit = int(memory_limit_gib * GIB)
+        if not kernel32.SetInformationJobObject(
+            job, 9, ctypes.byref(limit), ctypes.sizeof(limit)
+        ):
+            raise ctypes.WinError(ctypes.get_last_error())
+
+        # Keep process output in a temporary log, rather than a pipe that could
+        # fill up while the child is producing verbose CPU inference messages.
+        with tempfile.NamedTemporaryFile(
+            prefix="neiro-sd-", suffix=".log", dir=str(cwd), delete=False
+        ) as stream:
+            log_path = stream.name
+            log_handle = msvcrt.get_osfhandle(stream.fileno())
+            os.set_handle_inheritable(log_handle, True)
+            log_file = stream
+
+        nul_fd = os.open("NUL", os.O_RDONLY)
+        nul_handle = msvcrt.get_osfhandle(nul_fd)
+        os.set_handle_inheritable(nul_handle, True)
+
+        startup = subprocess.STARTUPINFO()
+        startup.dwFlags |= subprocess.STARTF_USESTDHANDLES
+        startup.hStdInput = nul_handle
+        startup.hStdOutput = log_handle
+        startup.hStdError = log_handle
+
+        process_handle, thread_handle, _pid, _tid = _winapi.CreateProcess(
+            args[0],
+            subprocess.list2cmdline(args),
+            None,
+            None,
+            True,
+            creationflags | 0x00000004,  # CREATE_SUSPENDED
+            None,
+            str(Path(cwd).resolve()),
+            startup,
         )
-        thread_handle = getattr(child, "_thread", None)
-        if not thread_handle:
-            raise RuntimeError("Windows не вернула handle потока для включения RAM-лимита.")
-        if not kernel32.AssignProcessToJobObject(job, child._handle):
-            error = ctypes.WinError(ctypes.get_last_error())
-            raise RuntimeError(f"Не удалось назначить процессу лимит RAM {memory_limit_gib:.1f} ГБ: {error}")
+
+        if not kernel32.AssignProcessToJobObject(job, process_handle):
+            raise ctypes.WinError(ctypes.get_last_error())
         if kernel32.ResumeThread(thread_handle) == 0xFFFFFFFF:
-            error = ctypes.WinError(ctypes.get_last_error())
-            raise RuntimeError(f"Не удалось запустить генератор после установки RAM-лимита: {error}")
-        stdout, stderr = child.communicate(timeout=timeout)
-        return subprocess.CompletedProcess(args, child.returncode, stdout, stderr)
-    except subprocess.TimeoutExpired:
-        if child is not None:
-            child.kill()
-            child.communicate()
-        raise
+            raise ctypes.WinError(ctypes.get_last_error())
+
+        wait_result = kernel32.WaitForSingleObject(
+            process_handle, max(1, int(timeout * 1000))
+        )
+        if wait_result == 0x00000102:  # WAIT_TIMEOUT
+            kernel32.TerminateProcess(process_handle, 124)
+            kernel32.WaitForSingleObject(process_handle, 5000)
+            raise subprocess.TimeoutExpired(args, timeout)
+        if wait_result != 0:
+            raise ctypes.WinError(ctypes.get_last_error())
+
+        exit_code = wintypes.DWORD()
+        if not kernel32.GetExitCodeProcess(process_handle, ctypes.byref(exit_code)):
+            raise ctypes.WinError(ctypes.get_last_error())
+
+        log_file.flush()
+        log_file.seek(0)
+        output = log_file.read().decode("utf-8", errors="replace")
+        return subprocess.CompletedProcess(args, int(exit_code.value), output, "")
     except Exception:
-        if child is not None and child.poll() is None:
-            # Resume a suspended child before terminating it.
-            thread_handle = getattr(child, "_thread", None)
-            if thread_handle:
-                kernel32.ResumeThread(thread_handle)
-            child.kill()
-            child.wait()
+        if process_handle:
+            # The process was still suspended unless it had already resumed.
+            kernel32.TerminateProcess(process_handle, 125)
+            kernel32.WaitForSingleObject(process_handle, 5000)
         raise
     finally:
+        if log_file is not None:
+            log_file.close()
+        if log_path:
+            Path(log_path).unlink(missing_ok=True)
+        if nul_fd is not None:
+            os.close(nul_fd)
+        if thread_handle:
+            kernel32.CloseHandle(thread_handle)
+        if process_handle:
+            kernel32.CloseHandle(process_handle)
         kernel32.CloseHandle(job)
