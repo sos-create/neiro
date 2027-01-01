@@ -90,17 +90,15 @@ def main() -> None:
     text_model = MODELS / MODEL_FILENAME
     llama_runtime = RUNTIME / "llama"
     sd_runtime = RUNTIME / "stable-diffusion"
-    controlnet = MODELS / "controlnet" / CONTROLNET_MODEL_FILENAME
-
-    required = (image_model, text_model, controlnet)
+    required = (image_model, text_model)
     missing = [str(path) for path in required if not path.is_file()]
     if missing:
         raise RuntimeError("Offline bundle is incomplete: " + ", ".join(missing))
 
-    # Fast integrity checks; the optional second anime checkpoint is downloaded
-    # only when the user selects it, not as a prerequisite to installing Neiro.
-    if sha256_file(controlnet) != CONTROLNET_MODEL_SHA256:
-        raise RuntimeError("Bundled OpenPose checkpoint SHA256 mismatch")
+    # The OpenPose checkpoint is an optional 723 MB download on first pose edit.
+    # This keeps the offline single-file installer below Inno Setup's 4.2 GB cap.
+    if len(CONTROLNET_MODEL_SHA256) != 64 or not CONTROLNET_MODEL_FILENAME.endswith(".safetensors"):
+        raise RuntimeError("OpenPose ControlNet metadata is invalid")
     if len(AOM3A1_MODEL_SHA256) != 64 or not AOM3A1_MODEL_FILENAME.endswith(".safetensors"):
         raise RuntimeError("Optional AOM3A1 model metadata is invalid")
     print("[models] Hassaku, Qwen3 and compatible OpenPose bundle verified")
@@ -157,7 +155,7 @@ def main() -> None:
         engine = ImageEngine()
         engine.model_path = image_model
         engine.runtime_dir = sd_runtime
-        engine.controlnet_path = controlnet
+        engine.controlnet_path = image_module.MODELS_DIR / "controlnet" / CONTROLNET_MODEL_FILENAME
         cli = engine._find_cli()
         if cli is None:
             raise RuntimeError("Bundled sd-cli.exe is missing")
@@ -175,8 +173,15 @@ def main() -> None:
             run_checked([str(cli), "-M", "dgl", "--script", str(script), "--check"], engines_module.DATA_DIR, f"DGL {name}", 60)
         print("[dgl] all five generation/edit programs parse and type-check")
 
-        # Load the actual bundled ControlNet weights without repeating a full
-        # image denoising job. This catches incompatible tensor metadata early.
+        # Download the optional ControlNet to the user-data path, exactly as
+        # the app does on first pose edit, and verify its pinned checksum.
+        engine.download_controlnet(lambda message: print(f"[controlnet] {message}"))
+        controlnet = engine.controlnet_path
+        if sha256_file(controlnet) != CONTROLNET_MODEL_SHA256:
+            raise RuntimeError("Downloaded OpenPose checkpoint SHA256 mismatch")
+
+        # Load the actual ControlNet weights without repeating a full image
+        # denoising job. This catches incompatible tensor metadata early.
         controlnet_probe = engines_module.DATA_DIR / "controlnet-load-probe.dgl"
         controlnet_probe.write_text(
             'var { controlnet_path = "control_openpose-fp16.safetensors" }\n'
