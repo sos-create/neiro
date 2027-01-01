@@ -8,8 +8,8 @@ from pathlib import Path
 from uuid import uuid4
 from typing import Callable
 
-from PySide6.QtCore import QSize
-from PySide6.QtGui import QImageReader
+from PySide6.QtCore import QSize, Qt
+from PySide6.QtGui import QImage, QImageReader
 
 from .engines import _download, _safe_extract
 from .paths import BUNDLED_MODELS_DIR, BUNDLED_RUNTIME_DIR, DATA_DIR, GENERATED_DIR, MODELS_DIR, RUNTIME_DIR
@@ -214,6 +214,63 @@ fn main() {
 }
 '''
 
+MASKED_IMG2IMG_DGL = r'''
+var {
+    model_path = "hassakuV1_2.safetensors"
+    input_image_path = "input.png"
+    mask_image_path = "mask.png"
+    output_path = "output/neiro_masked_edit_%05d.png"
+    prompt = "preserve the character identity, face, hairstyle, pose and composition"
+    negative_prompt = "worst quality, low quality, blurry, bad anatomy, bad hands, extra fingers, watermark"
+    seed = 42
+    rng_type = "cpu"
+    steps = 25
+    strength = 0.80
+    cfg_scale = 7.0
+    scheduler = "discrete"
+    method = "euler_a"
+}
+fn slice_sigmas_by_strength(sigmas, strength) {
+    steps = tensor::numel(sigmas) - 1
+    retained = math::min(math::floor(steps * strength) + 1, steps)
+    return sigmas[steps - retained:]
+}
+fn main() {
+    input_image = image::load(input_image_path)
+    mask_image = image::load(mask_image_path)
+    shape = tensor::shape(input_image)
+    width = shape[1]
+    height = shape[2]
+    model = load_unet(model_path, family = "sd1", wtype = "q4_K")
+    text = load_text_encoder(model_path, family = "sd1", wtype = "q8_0")
+    vae = load_vae(model_path, family = "sd1")
+    pixels = image::to_f32(input_image, channels = 3)
+    gray = tensor::grayscale(mask_image, axis = 0)
+    binary_mask = tensor::threshold(gray, threshold = 128, low = 0, high = 255)
+    region = tensor::interpolate(
+        binary_mask, size = [width, height], axes = [1, 2], mode = "nearest_exact"
+    )
+    feathered = tensor::gaussian_blur(image::to_f32(region), radius = 6, sigma = 3.0)
+    blend_mask = tensor::affine(feathered, scale = 0.00392156862745, offset = 0.0)
+    encode_rng = make_rng(rng_type, seed = seed)
+    base = vae_to_unet_latents(vae, vae_encode(vae, pixels, rng = encode_rng))
+    positive = encode_prompt(text, prompt, width = width, height = height)
+    negative = encode_prompt(text, negative_prompt, width = width, height = height)
+    positive_predictor = predictor(model, positive)
+    negative_predictor = predictor(model, negative)
+    guided = cfg(positive_predictor, negative_predictor, scale = cfg_scale)
+    full_sigmas = make_sigmas(guided, latent = base, steps = steps, scheduler = scheduler)
+    sigmas = slice_sigmas_by_strength(full_sigmas, strength)
+    rng = make_rng(rng_type, seed = seed)
+    start = add_noise(guided, base, tensor::randn_like(base, rng = rng), sigma = sigmas[0])
+    latent = sample(start, sigmas, predict = guided, method = method, rng = rng)
+    generated = vae_decode(vae, unet_to_vae_latents(vae, latent))
+    result = tensor::lerp(pixels, image::to_f32(generated, channels = 3), blend_mask)
+    saved_path = image::save(output_path, result)
+    return {output_path = saved_path}
+}
+'''
+
 def prepare_source_image(source: str | Path) -> tuple[Path, bool]:
     """Validate and downscale source images before the diffusion process reads them."""
     source_path = Path(source).expanduser().resolve()
@@ -256,6 +313,41 @@ def prepare_source_image(source: str | Path) -> tuple[Path, bool]:
     prepared_path = cache_dir / f"neiro-source-{uuid4().hex}.png"
     if not image.save(str(prepared_path), "PNG"):
         raise RuntimeError("Не удалось подготовить уменьшенную копию исходного изображения.")
+    return prepared_path, True
+
+
+def prepare_source_mask(mask_source: str | Path, prepared_source: str | Path) -> tuple[Path, bool]:
+    """Resize a painted mask to the prepared source dimensions using nearest-neighbor sampling."""
+    mask_path = Path(mask_source).expanduser().resolve()
+    if not mask_path.is_file():
+        raise FileNotFoundError(mask_path)
+    if mask_path.stat().st_size > MAX_SOURCE_IMAGE_BYTES:
+        raise ValueError("Маска больше 30 МБ. Уменьши файл и повтори попытку.")
+
+    source_image = QImage(str(prepared_source))
+    if source_image.isNull():
+        raise ValueError("Не удалось открыть подготовленное исходное изображение для маски.")
+    reader = QImageReader(str(mask_path))
+    reader.setAutoTransform(True)
+    mask = reader.read()
+    if mask.isNull():
+        raise ValueError(f"Не удалось прочитать маску: {reader.errorString()}")
+
+    if mask.size() != source_image.size():
+        mask = mask.scaled(
+            source_image.size(),
+            Qt.AspectRatioMode.IgnoreAspectRatio,
+            Qt.TransformationMode.FastTransformation,
+        )
+    mask = mask.convertToFormat(QImage.Format.Format_Grayscale8)
+    if mask.isNull():
+        raise ValueError("Не удалось преобразовать маску в оттенки серого.")
+
+    cache_dir = DATA_DIR / "source-cache"
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    prepared_path = cache_dir / f"neiro-mask-{uuid4().hex}.png"
+    if not mask.save(str(prepared_path), "PNG"):
+        raise RuntimeError("Не удалось сохранить подготовленную маску.")
     return prepared_path, True
 
 
@@ -341,6 +433,7 @@ class ImageEngine:
         self,
         prompt: str,
         source_image: str | Path | None = None,
+        mask_image: str | Path | None = None,
         strength: float = 0.45,
         steps: int = IMAGE_STEPS,
         negative_prompt: str = DEFAULT_NEGATIVE_PROMPT,
@@ -350,6 +443,8 @@ class ImageEngine:
         negative_prompt = negative_prompt.strip()
         if not prompt:
             raise ValueError("Введите описание изображения.")
+        if mask_image is not None and source_image is None:
+            raise ValueError("Для маски необходимо выбрать исходное изображение.")
         cli = self._find_cli()
         if cli is None:
             raise RuntimeError("Сначала скачайте CPU-движок изображений.")
@@ -358,14 +453,25 @@ class ImageEngine:
         stamp = time.strftime("%Y%m%d-%H%M%S")
         job_id = uuid4().hex[:8]
         GENERATED_DIR.mkdir(parents=True, exist_ok=True)
-        script = DATA_DIR / ("img2img.dgl" if source_image else "txt2img.dgl")
-        script.write_text(IMG2IMG_DGL if source_image else TXT2IMG_DGL, encoding="utf-8")
+        if mask_image is not None:
+            script_source = MASKED_IMG2IMG_DGL
+            script_name = "masked-img2img.dgl"
+        elif source_image is not None:
+            script_source = IMG2IMG_DGL
+            script_name = "img2img.dgl"
+        else:
+            script_source = TXT2IMG_DGL
+            script_name = "txt2img.dgl"
+        script = DATA_DIR / script_name
+        script.write_text(script_source, encoding="utf-8")
         output_pattern = (GENERATED_DIR / f"neiro-{stamp}-{job_id}_%05d.png").as_posix()
         effective_steps = max(15, min(int(steps), 40))
         cfg_scale = IMAGE_CFG_SCALE
 
         prepared_source: Path | None = None
         cleanup_source = False
+        prepared_mask: Path | None = None
+        cleanup_mask = False
         try:
             args = [
                 str(cli), "-M", "dgl", "--script", str(script),
@@ -387,10 +493,14 @@ class ImageEngine:
                     "--dgl-arg", f"input_image_path={prepared_source.as_posix()}",
                     "--dgl-arg", f"strength={max(0.05, min(float(strength), 1.0)):.2f}",
                 ])
+                if mask_image is not None:
+                    prepared_mask, cleanup_mask = prepare_source_mask(mask_image, prepared_source)
+                    args.extend(["--dgl-arg", f"mask_image_path={prepared_mask.as_posix()}"])
             if progress:
                 task = "редактирование" if source_image else "генерация"
+                scope = "только выделенная кистью область; остальная картинка сохраняется" if mask_image else "вся картинка"
                 progress(
-                    f"{task.capitalize()} {self.model_name} на CPU: до 512×512, {effective_steps} шагов, "
+                    f"{task.capitalize()} {self.model_name} на CPU: {scope}, до 512×512, {effective_steps} шагов, "
                     "Q4_K U-Net / Q8_0 текстовый энкодер. На N150 генерация может занять 10–15 минут или дольше…"
                 )
             completed = subprocess.run(
@@ -410,5 +520,7 @@ class ImageEngine:
                 raise RuntimeError("Генератор завершился, но PNG-файл не найден.")
             return candidates[0]
         finally:
+            if cleanup_mask and prepared_mask is not None:
+                prepared_mask.unlink(missing_ok=True)
             if cleanup_source and prepared_source is not None:
                 prepared_source.unlink(missing_ok=True)
