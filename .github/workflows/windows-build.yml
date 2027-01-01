@@ -1,4 +1,4 @@
-name: Windows full offline installer
+name: Neiro Anima Windows installer
 
 on:
   push:
@@ -6,24 +6,18 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
-    inputs:
-      extended_inference:
-        description: "Run the long multi-model CPU inference suite"
-        required: false
-        type: boolean
-        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: neiro-windows-${{ github.ref }}
+  group: neiro-anima-windows-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   test-and-build:
     runs-on: windows-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -33,11 +27,11 @@ jobs:
           python-version: "3.11"
           cache: pip
           cache-dependency-path: requirements.txt
-      - name: Install dependencies
+      - name: Install minimal build dependencies
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt pytest pyinstaller
-      - name: Download and verify all bundled models and CPU runtimes
+      - name: Download and verify Anima Turbo and CPU runtime
         run: python tools/prepare_bundle.py
       - name: Compile Python sources
         run: python -m compileall -q main.py neiro tests tools
@@ -45,34 +39,31 @@ jobs:
         env:
           QT_QPA_PLATFORM: offscreen
         run: python -m pytest -q
-      - name: Render main window and image generator previews
+      - name: Render main generator window preview
         env:
           QT_QPA_PLATFORM: offscreen
         run: python tools/render_ui_preview.py
-      - name: Upload GUI verification screenshots
+      - name: Upload GUI verification screenshot
         uses: actions/upload-artifact@v7
         with:
-          name: Neiro-UI-Preview
-          path: artifacts/ui/*.png
+          name: Neiro-Anima-UI-Preview
+          path: artifacts/ui/neiro-main-window.png
           if-no-files-found: error
           retention-days: 30
-      - name: End-to-end CPU inference test (text then image, sequentially)
+      - name: End-to-end Anima generation and image editing test
         run: python tools/smoke_inference.py
-      - name: Extended CPU inference checks (optional)
-        if: github.event_name == 'workflow_dispatch' && inputs.extended_inference
-        run: python tools/smoke_inference_extended.py
       - name: Import smoke test
         run: |
-          python -c "from neiro.image_tools import ImageEngine; from neiro.ui import ImageDialog; from neiro.paths import set_data_dir; from neiro.safety import run_in_memory_limited_job; print('Neiro Anima generator imports OK')"
-      - name: Build standalone application
+          python -c "from neiro.image_tools import ImageEngine; from neiro.ui import ImageDialog; from neiro.paths import set_data_dir; from neiro.safety import run_in_memory_limited_job; print('Neiro Anima imports OK')"
+      - name: Build standalone image generator
         run: |
-          pyinstaller --noconfirm --clean --onefile --windowed --name Neiro --hidden-import PySide6.QtCore --hidden-import PySide6.QtGui --hidden-import PySide6.QtWidgets --collect-all huggingface_hub --collect-all onnxruntime --hidden-import onnxruntime.capi.onnxruntime_pybind11_state main.py
+          pyinstaller --noconfirm --clean --onefile --windowed --name Neiro --hidden-import PySide6.QtCore --hidden-import PySide6.QtGui --hidden-import PySide6.QtWidgets main.py
       - name: Install Inno Setup compiler
         run: choco install innosetup --yes --no-progress
       - name: Build one-file offline installer
         shell: pwsh
         run: |
-          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          $iscc = "$env:ProgramFiles(x86)\Inno Setup 6\ISCC.exe"
           if (!(Test-Path $iscc)) { throw "Inno Setup compiler not found: $iscc" }
           & $iscc "installer\Neiro.iss"
           if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed with exit code $LASTEXITCODE" }
@@ -82,7 +73,7 @@ jobs:
           Write-Host "Single-file installer size: $([math]::Round($size / 1GB, 2)) GiB"
           if ($size -ge 4200000000) { throw "Installer exceeds the 4.2 GB Windows single-EXE limit" }
           Get-FileHash $installer -Algorithm SHA256
-      - name: Upload single EXE (not a ZIP)
+      - name: Upload one standalone EXE installer (not a ZIP)
         uses: actions/upload-artifact@v7
         with:
           path: dist-installer/Neiro-Setup.exe
