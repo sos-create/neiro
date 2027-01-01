@@ -80,7 +80,7 @@ jobs:
           if (!(Test-Path $installer)) { throw "Offline installer was not created" }
           $size = (Get-Item $installer).Length
           Write-Host "Single-file installer size: $([math]::Round($size / 1GB, 2)) GiB"
-          if ($size -ge 5000000000) { throw "Installer exceeds the 5 GB single-EXE size limit" }
+          if ($size -ge 4200000000) { throw "Installer exceeds the 4.2 GB Windows single-EXE limit" }
           Get-FileHash $installer -Algorithm SHA256
       - name: Upload single EXE (not a ZIP)
         uses: actions/upload-artifact@v7
