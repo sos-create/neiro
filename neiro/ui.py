@@ -144,8 +144,8 @@ class ImageDialog(QDialog):
 
     def _model_state(self) -> str:
         if self.engine._model_is_ready():
-            return "Hassaku v1.2 установлена — одна модель для реализма, иллюстраций и аниме."
-        return "Hassaku v1.2 ещё не загружена (примерно 2,13 ГБ)."
+            return "Hassaku v1.2 установлена — одна специализированная модель аниме-генерации."
+        return "Hassaku v1.2 ещё не загружена (примерно 2,0 ГБ)."
 
     def _source_label(self) -> str:
         return f"Исходник: {Path(self.source_image).name}" if self.source_image else "Исходное изображение не выбрано"
