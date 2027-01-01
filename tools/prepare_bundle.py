@@ -26,6 +26,12 @@ from neiro.image_tools import (
     SD_SHA256,
     SD_URL,
 )
+from neiro.translator import (
+    TRANSLATOR_REPO,
+    TRANSLATOR_REVISION,
+    TRANSLATOR_DIRNAME,
+    OfflinePromptTranslator,
+)
 
 BUNDLE = ROOT / "bundle"
 MODELS = BUNDLE / "models"
@@ -78,6 +84,10 @@ def main() -> None:
     extract_runtime(SD_URL, SD_SHA256, "stable-diffusion", "sd-cli.exe")
     extract_runtime(LLAMA_URL, LLAMA_SHA256, "llama", "llama-server.exe")
 
+    # Dedicated MT weights are small enough to ship inside the single-file installer.
+    translator = OfflinePromptTranslator(model_dir=MODELS / TRANSLATOR_DIRNAME)
+    translator.prepare(lambda message: print(f"Translator: {message}"))
+
     metadata = BUNDLE / "MODEL_SOURCES.txt"
     metadata.write_text(
         "Neiro offline bundle\\n"
@@ -87,11 +97,16 @@ def main() -> None:
         "Image model license: check the original creator terms on Civitai model 2583, version 62528.\\n"
         f"Text model: {MODEL_URL}\\n"
         "Text model license and usage conditions: see the publisher's model card.\\n"
-        "CPU runtimes: stable-diffusion.cpp and llama.cpp; see their upstream licenses.\\n",
+        f"Russian-English translation model: {TRANSLATOR_REPO} @ {TRANSLATOR_REVISION}\\n"
+        "Translation model license: Apache-2.0; see the upstream model card and attribution.\\n"
+        "CPU runtimes: stable-diffusion.cpp, llama.cpp, and CTranslate2; see their upstream licenses.\\n",
         encoding="utf-8",
     )
 
-    required = [image_checkpoint, text_model]
+    required = [image_checkpoint, text_model] + [
+        MODELS / TRANSLATOR_DIRNAME / name
+        for name in translator.TRANSLATOR_REQUIRED_FILES
+    ]
     missing_files = [str(path.relative_to(BUNDLE)) for path in required if not path.is_file()]
     if missing_files:
         raise RuntimeError("Bundle validation failed: " + ", ".join(missing_files))
@@ -102,7 +117,7 @@ def main() -> None:
         raise RuntimeError(f"Expected exactly one image model, found: {[p.name for p in image_models]}")
     print(f"Offline payload ready: {total / (1024 ** 3):.2f} GiB")
     print(f"One image model bundled: {SD_MODEL_NAME}")
-    print("Both local models and both CPU runtimes are included; optional ControlNet downloads on first pose edit.")
+    print("Both generation models, the Opus-MT translator, and CPU runtimes are included; optional ControlNet downloads on first pose edit.")
 
 
 if __name__ == "__main__":
