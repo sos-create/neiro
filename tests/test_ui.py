@@ -48,7 +48,7 @@ def test_image_dialog_renders_controls_and_safe_mode(qapp, tmp_path, monkeypatch
     qapp.processEvents()
 
     for widget_name in (
-        "model_status", "prepare_button", "prompt", "negative_prompt",
+        "model_status", "model_combo", "prepare_button", "prompt", "negative_prompt",
         "source_button", "clear_source_button", "strength",
         "preview", "status", "generate_button", "save_button",
     ):
@@ -57,7 +57,8 @@ def test_image_dialog_renders_controls_and_safe_mode(qapp, tmp_path, monkeypatch
     labels = [label.text() for label in dialog.findChildren(ui.QLabel)]
     assert any("512×512" in label and "RAM" in label for label in labels)
     assert not hasattr(dialog, "custom_button")
-    assert "Hassaku v1.2" in dialog.model_status.text()
+    assert "AbyssOrangeMix3 A1" in dialog.model_status.text()
+    assert dialog.model_combo.currentData() == "aom3a1"
     assert not dialog.save_button.isEnabled()
     dialog.close()
     parent.close()
@@ -70,6 +71,7 @@ def test_busy_state_disables_image_actions_and_restores_them(qapp, tmp_path, mon
     dialog._set_busy(True)
     assert not dialog.generate_button.isEnabled()
     assert not dialog.prompt.isEnabled()
+    assert not dialog.model_combo.isEnabled()
     dialog._set_busy(False)
     assert dialog.generate_button.isEnabled()
     assert dialog.prompt.isEnabled()

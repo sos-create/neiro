@@ -34,6 +34,27 @@ SD_MODEL_URL = "https://civitai.com/api/download/models/62528"
 SD_MODEL_SHA256 = "d3cd6ac55ae99c4848af5bde90b47306b17ee0a3a7b1aff4a7187284d3cdbf0e"
 SD_MODEL_DIRNAME = "hassaku-v1.2"
 
+# Optional SD 1.5 anime checkpoint; downloaded on demand to keep the installer small.
+AOM3A1_MODEL_NAME = "AbyssOrangeMix3 A1"
+AOM3A1_MODEL_REPO = "WarriorMama777/OrangeMixs (Hugging Face)"
+AOM3A1_MODEL_FILENAME = "AOM3A1_orangemixs.safetensors"
+AOM3A1_MODEL_URL = (
+    "https://huggingface.co/WarriorMama777/OrangeMixs/resolve/main/"
+    "Models/AbyssOrangeMix3/AOM3A1_orangemixs.safetensors"
+)
+AOM3A1_MODEL_SHA256 = "f303d108122ddd43a34c160bd46dbb08cb0e088e979acda0bf168a7a1f5820e0"
+
+IMAGE_MODEL_CATALOG = {
+    "hassaku": {
+        "name": SD_MODEL_NAME, "filename": SD_MODEL_FILENAME,
+        "url": SD_MODEL_URL, "sha256": SD_MODEL_SHA256, "size": "~2,0 ГБ",
+    },
+    "aom3a1": {
+        "name": AOM3A1_MODEL_NAME, "filename": AOM3A1_MODEL_FILENAME,
+        "url": AOM3A1_MODEL_URL, "sha256": AOM3A1_MODEL_SHA256, "size": "~2,13 ГБ",
+    },
+}
+
 # Conservative CPU profile. The user prefers quality over very fast drafts.
 MAX_IMAGE_SIDE = 512
 IMAGE_DIMENSION_MULTIPLE = 64
@@ -187,20 +208,36 @@ def prepare_source_image(source: str | Path) -> tuple[Path, bool]:
 
 
 class ImageEngine:
-    """Single local Hassaku v1.2 model for anime illustration."""
+    """Local SD 1.5 image engine with switchable anime checkpoints."""
 
     def __init__(self):
-        bundled_model = BUNDLED_MODELS_DIR / "checkpoints" / SD_MODEL_FILENAME
-        self.model_path = (
-            bundled_model if bundled_model.is_file()
-            else MODELS_DIR / "checkpoints" / SD_MODEL_FILENAME
-        )
+        self.model_key = "hassaku"
+        self.model_path = Path()
+        self.select_model(self.model_key)
         bundled_runtime = BUNDLED_RUNTIME_DIR / "stable-diffusion"
         self.runtime_dir = (
             bundled_runtime
             if bundled_runtime.exists() and any(bundled_runtime.rglob("sd-cli.exe"))
             else RUNTIME_DIR / "stable-diffusion"
         )
+
+    @property
+    def model_info(self) -> dict[str, str]:
+        return IMAGE_MODEL_CATALOG[self.model_key]
+
+    @property
+    def model_name(self) -> str:
+        return self.model_info["name"]
+
+    def select_model(self, model_key: str) -> None:
+        """Select a known checkpoint without loading it into RAM."""
+        if model_key not in IMAGE_MODEL_CATALOG:
+            raise ValueError(f"Неизвестная модель изображений: {model_key}")
+        self.model_key = model_key
+        filename = self.model_info["filename"]
+        bundled_model = BUNDLED_MODELS_DIR / "checkpoints" / filename
+        user_model = MODELS_DIR / "checkpoints" / filename
+        self.model_path = bundled_model if bundled_model.is_file() else user_model
 
     def _find_cli(self) -> Path | None:
         if not self.runtime_dir.exists():
@@ -230,17 +267,18 @@ class ImageEngine:
     def download_model(self, progress: Progress | None = None) -> None:
         if self._model_is_ready():
             return
+        info = self.model_info
         if progress:
-            progress("Скачивание единственной модели Hassaku v1.2 (~2,0 ГБ)…")
-        _download(SD_MODEL_URL, self.model_path, SD_MODEL_SHA256, progress)
+            progress(f"Скачивание {info['name']} ({info['size']})…")
+        _download(info["url"], self.model_path, info["sha256"], progress)
         if not self.model_path.is_file():
-            raise RuntimeError("Hassaku v1.2 не скачалась полностью.")
+            raise RuntimeError(f"{info['name']} не скачалась полностью.")
         if progress:
-            progress("Hassaku v1.2 загружена и проверена по SHA256.")
+            progress(f"{info['name']} загружена и проверена по SHA256.")
 
     def active_model(self) -> Path:
         if not self._model_is_ready():
-            raise RuntimeError("Сначала скачай Hassaku v1.2.")
+            raise RuntimeError(f"Сначала скачай выбранную модель {self.model_name}.")
         return self.model_path
 
     def prepare(self, progress: Progress | None = None) -> None:
@@ -300,7 +338,7 @@ class ImageEngine:
             if progress:
                 task = "редактирование" if source_image else "генерация"
                 progress(
-                    f"{task.capitalize()} Hassaku v1.2 на CPU: до 512×512, {effective_steps} шагов, "
+                    f"{task.capitalize()} {self.model_name} на CPU: до 512×512, {effective_steps} шагов, "
                     "Q4_K U-Net / Q8_0 текстовый энкодер. На N150 генерация может занять 10–15 минут или дольше…"
                 )
             completed = subprocess.run(

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import html
 import os
+import re
 import shutil
 import sys
 import traceback
@@ -14,7 +15,7 @@ from PySide6.QtWidgets import (
     QApplication, QCheckBox, QDialog, QFileDialog, QInputDialog, QHBoxLayout, QLabel, QListWidget,
     QListWidgetItem, QMainWindow, QMessageBox, QPushButton, QScrollArea,
     QSizePolicy, QSlider, QTextBrowser, QTextEdit, QVBoxLayout, QWidget,
-    QSplitter, QFrame, QLineEdit,
+    QSplitter, QFrame, QLineEdit, QComboBox,
 )
 
 from .engines import LocalLLM
@@ -60,8 +61,9 @@ class ImageDialog(QDialog):
 
         root = QVBoxLayout(self)
         intro = QLabel(
-            "Одна локальная модель Hassaku v1.2 для аниме-иллюстраций. Qwen3 переводит русские описания в подробные английские промпты. "
-            "Качество важнее скорости: до 512×512 и 25 шагов на CPU; перед запуском проверяется RAM."
+            "Две локальные SD 1.5 модели: Hassaku v1.2 и AbyssOrangeMix3 A1. "
+            "AOM3A1 — аниме-модель с поддержкой NSFW; Qwen3 переводит русские запросы в Danbooru-теги. "
+            "До 512×512 и 25 шагов на CPU; перед запуском проверяется RAM."
         )
         intro.setWordWrap(True)
         intro.setObjectName("muted")
@@ -72,13 +74,18 @@ class ImageDialog(QDialog):
         root.addWidget(self.model_status)
 
         model_row = QHBoxLayout()
-        self.prepare_button = QPushButton("Скачать Hassaku v1.2 (~2,0 ГБ)")
+        self.model_combo = QComboBox()
+        self.model_combo.addItem("Hassaku v1.2 — anime", "hassaku")
+        self.model_combo.addItem("AbyssOrangeMix3 A1 — anime / NSFW", "aom3a1")
+        self.model_combo.setCurrentIndex(1)
+        self.engine.select_model(self.model_combo.currentData())
+        self.model_combo.currentIndexChanged.connect(self._model_changed)
+        model_row.addWidget(self.model_combo, 1)
+        self.prepare_button = QPushButton("Скачать выбранную модель")
         self.prepare_button.clicked.connect(self.prepare_generator)
         model_row.addWidget(self.prepare_button)
-        if self.engine._model_is_ready() and self.engine._find_cli():
-            self.prepare_button.setText("Hassaku v1.2 уже установлена")
-            self.prepare_button.setEnabled(False)
         root.addLayout(model_row)
+        self._refresh_model_controls()
 
         self.prompt = QTextEdit()
         self.prompt.setPlaceholderText("Опиши, что нужно создать или как изменить исходное изображение…")
@@ -143,9 +150,24 @@ class ImageDialog(QDialog):
         root.addLayout(buttons)
 
     def _model_state(self) -> str:
+        info = self.engine.model_info
         if self.engine._model_is_ready():
-            return "Hassaku v1.2 установлена — одна специализированная модель аниме-генерации."
-        return "Hassaku v1.2 ещё не загружена (примерно 2,0 ГБ)."
+            return f"{info['name']} установлена — готова к локальной генерации."
+        return f"{info['name']} ещё не загружена ({info['size']}); загрузка проверяется по SHA256."
+
+    def _refresh_model_controls(self) -> None:
+        info = self.engine.model_info
+        self.model_status.setText(self._model_state())
+        if self.engine._model_is_ready() and self.engine._find_cli():
+            self.prepare_button.setText(f"{info['name']} установлена")
+            self.prepare_button.setEnabled(False)
+        else:
+            self.prepare_button.setText(f"Скачать {info['name']} ({info['size']})")
+            self.prepare_button.setEnabled(True)
+
+    def _model_changed(self, index: int) -> None:
+        self.engine.select_model(self.model_combo.itemData(index))
+        self._refresh_model_controls()
 
     def _source_label(self) -> str:
         return f"Исходник: {Path(self.source_image).name}" if self.source_image else "Исходное изображение не выбрано"
@@ -168,7 +190,7 @@ class ImageDialog(QDialog):
     def prepare_generator(self):
         answer = QMessageBox.question(
             self, "Скачать модель изображений?",
-            "Будут скачаны CPU-движок и одна модель Hassaku v1.2 (~2,0 ГБ). "
+            f"Будут подготовлены CPU-движок и выбранная модель {self.engine.model_name} ({self.engine.model_info['size']}). "
             "Генерация выполняется локально на CPU; на N150 один результат может занимать 10–15 минут или дольше. Продолжить?",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
         )
@@ -188,10 +210,8 @@ class ImageDialog(QDialog):
 
     def _prepared(self, _result):
         self._set_busy(False)
-        self.model_status.setText(self._model_state())
-        self.prepare_button.setText("Hassaku v1.2 готова")
-        self.prepare_button.setEnabled(False)
-        self.status.setText("Единственная графическая модель подготовлена. Теперь можно работать офлайн.")
+        self._refresh_model_controls()
+        self.status.setText(f"{self.engine.model_name} подготовлена. Теперь можно работать офлайн.")
 
     def _failed(self, error: str):
         self._set_busy(False)
@@ -205,6 +225,13 @@ class ImageDialog(QDialog):
         prompt = self.prompt.toPlainText().strip()
         source_image = self.source_image
         strength = self.strength.value() / 100
+        major_edit = bool(source_image and re.search(
+            r"(раздеть|обнаж|снять\s+одеж|убрать\s+одеж|без\s+одеж|nude|naked|undress|remove\s+(the\s+)?clothes?)",
+            prompt,
+            flags=re.IGNORECASE,
+        ))
+        if major_edit:
+            strength = max(strength, 0.82)
         self._set_busy(True)
         self.save_button.setEnabled(False)
 
@@ -221,9 +248,16 @@ class ImageDialog(QDialog):
                             {
                                 "role": "system",
                                 "content": (
-                                    "Translate the user's visual image-generation prompt into clear, detailed English. "
-                                    "Preserve every subject, attribute, action, pose, clothing detail, scene and requested edit. "
-                                    "Do not add objects or change the request. Return only the translated prompt."
+                                    "Convert Russian image requests into concise, comma-separated English Danbooru-style "
+                                    "tags for anime diffusion checkpoints. Output ONLY positive prompt tags; no explanation. "
+                                    "Preserve identity, face, hairstyle, pose, framing and background unless explicitly changed. "
+                                    "Requested edits override source attributes: when the user asks to remove clothing, describe "
+                                    "the requested final state and NEVER retain the removed garment as a positive tag. "
+                                    "For clothing changes, include only the new requested clothing; do not invent garments. "
+                                    "Add 'masterpiece, best quality, anime illustration' where appropriate, and add 'nsfw' "
+                                    "only when requested. For a human or humanoid subject in sexual context, make the subject "
+                                    "unambiguously adult (21+); never sexualize minors or minor-coded characters. "
+                                    "Do not output negative tags."
                                 ),
                             },
                             {"role": "user", "content": prompt},
@@ -274,14 +308,13 @@ class ImageDialog(QDialog):
 
     def _set_busy(self, busy: bool):
         for widget in (
-            self.prepare_button, self.prompt, self.negative_prompt,
+            self.prepare_button, self.model_combo, self.prompt, self.negative_prompt,
             self.source_button, self.clear_source_button, self.strength,
             self.generate_button,
         ):
             widget.setEnabled(not busy)
-        if not busy and self.engine._model_is_ready() and self.engine._find_cli():
-            self.prepare_button.setText("Hassaku v1.2 уже установлена")
-            self.prepare_button.setEnabled(False)
+        if not busy:
+            self._refresh_model_controls()
 
     def save_image(self):
         if not self.generated_path or not self.generated_path.exists():

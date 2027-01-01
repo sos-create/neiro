@@ -11,6 +11,10 @@ from neiro.image_tools import (
     SD_MODEL_REPO,
     SD_MODEL_SHA256,
     SD_MODEL_URL,
+    AOM3A1_MODEL_NAME,
+    AOM3A1_MODEL_FILENAME,
+    AOM3A1_MODEL_URL,
+    AOM3A1_MODEL_SHA256,
     TXT2IMG_DGL,
 )
 
@@ -23,6 +27,21 @@ def test_single_image_model_is_hassaku_anime_checkpoint():
     assert SD_MODEL_SHA256 == "d3cd6ac55ae99c4848af5bde90b47306b17ee0a3a7b1aff4a7187284d3cdbf0e"
     assert len(SD_MODEL_SHA256) == 64
     assert IMAGE_CLIP_SKIP == 2
+
+
+def test_aom3a1_is_available_as_verified_optional_anime_checkpoint(tmp_path, monkeypatch):
+    import neiro.image_tools as module
+
+    monkeypatch.setattr(module, "BUNDLED_MODELS_DIR", tmp_path / "bundle")
+    monkeypatch.setattr(module, "MODELS_DIR", tmp_path / "user-models")
+    engine = module.ImageEngine()
+    engine.select_model("aom3a1")
+
+    assert engine.model_name == AOM3A1_MODEL_NAME == "AbyssOrangeMix3 A1"
+    assert engine.model_path == tmp_path / "user-models" / "checkpoints" / AOM3A1_MODEL_FILENAME
+    assert AOM3A1_MODEL_URL.endswith("/AOM3A1_orangemixs.safetensors")
+    assert AOM3A1_MODEL_SHA256 == "f303d108122ddd43a34c160bd46dbb08cb0e088e979acda0bf168a7a1f5820e0"
+    assert len(AOM3A1_MODEL_SHA256) == 64
 
 
 def test_generation_scripts_use_full_quality_cfg_and_negative_prompt():
