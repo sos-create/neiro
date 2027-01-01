@@ -244,7 +244,7 @@ def test_image_generation_respects_requested_low_step_count(monkeypatch, tmp_pat
 
     captured = {}
     def fake_run(args, **kwargs):
-        captured["steps"] = args[args.index("--dgl-arg", args.index("--dgl-arg") + 1) + 1] if False else next(
+        captured["steps"] = next(
             args[i + 1] for i, item in enumerate(args[:-1])
             if item == "--dgl-arg" and args[i + 1].startswith("steps=")
         )
