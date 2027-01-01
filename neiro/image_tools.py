@@ -129,6 +129,43 @@ fn main() {
 }
 """
 
+ANIMA_TXT2IMG_DGL = r"""
+var {
+    model_path = "anima-turbo-v1.2-Q4_K.gguf"
+    text_path = "qwen_3_06b_base.safetensors"
+    vae_path = "qwen_image_vae.safetensors"
+    output_path = "generated/neiro_%05d.png"
+    prompt = "anime illustration, masterpiece"
+    negative_prompt = "worst quality, blurry, bad anatomy"
+    seed = 42
+    rng_type = "cpu"
+    width = 512
+    height = 512
+    steps = 8
+    cfg_scale = 1.0
+    method = "euler"
+    scheduler = "discrete"
+}
+fn main() {
+    model = load_dit(model_path, family = "anima", params_backend = "cpu")
+    text = load_text_encoder(text_path, family = "anima", params_backend = "cpu")
+    vae = load_vae(vae_path, family = "anima", params_backend = "cpu")
+    base = tensor::zeros(latent_shape(vae, width = width, height = height))
+    positive = encode_prompt(text, prompt, width = width, height = height)
+    negative = encode_prompt(text, negative_prompt, width = width, height = height)
+    pos = predictor(model, positive)
+    neg = predictor(model, negative)
+    guided = cfg(pos, neg, scale = cfg_scale)
+    sigmas = make_sigmas(guided, latent = base, steps = steps, scheduler = scheduler)
+    rng = make_rng(rng_type, seed = seed)
+    start = add_noise(guided, base, tensor::randn_like(base, rng = rng), sigma = sigmas[0])
+    latent = sample(start, sigmas, predict = guided, method = method, rng = rng)
+    image = vae_decode(vae, dit_to_vae_latents(vae, latent))
+    saved_path = image::save(output_path, image)
+    return {output_path = saved_path}
+}
+"""
+
 ANIMA_IMG2IMG_DGL = r"""
 var {
     model_path = "anima-turbo-v1.2-Q4_K.gguf"
@@ -156,16 +193,14 @@ fn slice_sigmas_by_strength(sigmas, strength) {
 fn main() {
     input_image = image::load(input_image_path)
     shape = tensor::shape(input_image)
-    source_width = shape[1]
-    source_height = shape[2]
     pixels = image::to_f32(input_image, channels = 3)
     model = load_dit(model_path, family = "anima", params_backend = "cpu")
     text = load_text_encoder(text_path, family = "anima", params_backend = "cpu")
     vae = load_vae(vae_path, family = "anima", params_backend = "cpu")
     encode_rng = make_rng(rng_type, seed = seed)
     base = vae_to_dit_latents(vae, vae_encode(vae, pixels, rng = encode_rng))
-    positive = encode_prompt(text, prompt, width = source_width, height = source_height)
-    negative = encode_prompt(text, negative_prompt, width = source_width, height = source_height)
+    positive = encode_prompt(text, prompt, width = width, height = height)
+    negative = encode_prompt(text, negative_prompt, width = width, height = height)
     pos = predictor(model, positive)
     neg = predictor(model, negative)
     guided = cfg(pos, neg, scale = cfg_scale)
@@ -209,8 +244,6 @@ fn main() {
     input_image = image::load(input_image_path)
     mask_image = image::load(mask_image_path, channels = 3)
     shape = tensor::shape(input_image)
-    source_width = shape[1]
-    source_height = shape[2]
     pixels = image::to_f32(input_image, channels = 3)
     gray = tensor::grayscale(mask_image, axis = 0)
     binary = tensor::threshold(gray, threshold = 128, low = 0, high = 255)
@@ -221,8 +254,8 @@ fn main() {
     vae = load_vae(vae_path, family = "anima", params_backend = "cpu")
     encode_rng = make_rng(rng_type, seed = seed)
     base = vae_to_dit_latents(vae, vae_encode(vae, pixels, rng = encode_rng))
-    positive = encode_prompt(text, prompt, width = source_width, height = source_height)
-    negative = encode_prompt(text, negative_prompt, width = source_width, height = source_height)
+    positive = encode_prompt(text, prompt, width = width, height = height)
+    negative = encode_prompt(text, negative_prompt, width = width, height = height)
     pos = predictor(model, positive)
     neg = predictor(model, negative)
     guided = cfg(pos, neg, scale = cfg_scale)
