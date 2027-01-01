@@ -59,7 +59,7 @@ def test_russian_adult_prompt_gets_explicit_tags_without_translation():
 
 
 def test_undressing_terms_trigger_nsfw_mode():
-    for prompt in ("Убери одежду с персонажа", "Сними всю одежду", "Remove clothes"):
+    for prompt in ("Убери одежду с персонажа", "Сними всю одежду", "Раздень персонажа", "Remove clothes"):
         tagged = image_tools._validate_prompt(prompt).casefold()
         assert "nsfw" in tagged and "explicit" in tagged
 
