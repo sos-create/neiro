@@ -277,7 +277,7 @@ fn main() {
     latent = sample(start, sigmas, predict = guided, method = method, rng = rng)
     generated = vae_decode(vae, unet_to_vae_latents(vae, latent))
     result = tensor::lerp(pixels, image::to_f32(generated, channels = 3), blend_mask)
-    saved_path = image::save(output_path, result)
+    saved_path = image::save(output_path, image::to_u8(result))
     return {output_path = saved_path}
 }
 '''
@@ -377,7 +377,7 @@ fn main() {
     latent = sample(start, sigmas, predict = guided, method = method, rng = rng)
     generated = vae_decode(vae, unet_to_vae_latents(vae, latent))
     result = tensor::lerp(pixels, image::to_f32(generated, channels = 3), blend_mask)
-    saved_path = image::save(output_path, result)
+    saved_path = image::save(output_path, image::to_u8(result))
     return {output_path = saved_path}
 }
 '''
