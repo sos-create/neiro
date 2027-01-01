@@ -10,6 +10,7 @@ from neiro.image_tools import (
     SD_MODEL_NAME,
     SD_MODEL_REPO,
     SD_MODEL_SHA256,
+    SD_MODEL_URL,
     TXT2IMG_DGL,
 )
 
