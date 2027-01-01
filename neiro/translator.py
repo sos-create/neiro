@@ -128,6 +128,9 @@ class OfflinePromptTranslator:
                 model_file=str(model_dir / "target.spm")
             )
             source_tokens = source_tokenizer.encode(text, out_type=str)
+            # MarianTokenizer adds the source EOS token; the CTranslate2 config
+            # explicitly sets add_source_eos=false, so reproduce that step here.
+            source_tokens.append("</s>")
             if not source_tokens:
                 raise RuntimeError("Не удалось разбить русский запрос на токены.")
             result = translator.translate_batch(
