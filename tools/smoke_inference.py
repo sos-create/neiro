@@ -6,6 +6,8 @@ import struct
 import subprocess
 import sys
 
+from PySide6.QtGui import QImage, QPainter, QColor
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 if hasattr(sys.stdout, "reconfigure"):
@@ -17,6 +19,7 @@ from neiro.engines import LocalLLM, MODEL_FILENAME
 from neiro.image_tools import (
     ImageEngine,
     IMG2IMG_DGL,
+    MASKED_IMG2IMG_DGL,
     SD_MODEL_FILENAME,
     IMAGE_PROMPT_TRANSLATION_SYSTEM_PROMPT,
     preserve_russian_image_intent,
@@ -104,6 +107,7 @@ def main() -> None:
         for script_name, script_source in (
             ("neiro-check-txt2img.dgl", TXT2IMG_DGL),
             ("neiro-check-img2img.dgl", IMG2IMG_DGL),
+            ("neiro-check-masked-img2img.dgl", MASKED_IMG2IMG_DGL),
         ):
             script_path = engines_module.DATA_DIR / script_name
             script_path.write_text(script_source, encoding="utf-8")
@@ -148,6 +152,38 @@ def main() -> None:
             raise RuntimeError(f"Edited image exceeds the 512px resource cap: {edit_width}x{edit_height}")
         print(f"[edit] inference OK: {edit_width}x{edit_height}, {len(edited_payload)} bytes")
 
+        # Exercise masked editing. The checker mask is confined to a central
+        # patch; pixels far outside the mask must remain identical to the source.
+        mask_image = QImage(width, height, QImage.Format.Format_Grayscale8)
+        mask_image.fill(0)
+        painter = QPainter(mask_image)
+        painter.fillRect(width // 3, height // 3, width // 3, height // 3, QColor("white"))
+        painter.end()
+        mask_path = work / "edit-mask.png"
+        if not mask_image.save(str(mask_path), "PNG"):
+            raise RuntimeError("Could not save the synthetic inpaint mask")
+        masked_edit = image_engine.generate(
+            "keep the same apple and composition; change only the selected region",
+            source_image=image,
+            mask_image=mask_path,
+            strength=0.80,
+            steps=25,
+            progress=lambda message: print(f"[masked edit] {message}"),
+        )
+        masked_payload = masked_edit.read_bytes()
+        if len(masked_payload) < 24 or masked_payload[:8] != b"\\x89PNG\\r\\n\\x1a\\n":
+            raise RuntimeError("Masked img2img did not produce a valid PNG")
+        masked_width, masked_height = struct.unpack(">II", masked_payload[16:24])
+        if max(masked_width, masked_height) > 512:
+            raise RuntimeError(f"Masked edit exceeds the 512px resource cap: {masked_width}x{masked_height}")
+        source_check = QImage(str(image))
+        result_check = QImage(str(masked_edit))
+        for x, y in ((4, 4), (width - 5, 4), (4, height - 5), (width - 5, height - 5)):
+            if source_check.pixelColor(x, y) != result_check.pixelColor(x, y):
+                raise RuntimeError(f"Unmasked source pixel changed at ({x}, {y})")
+        print(f"[masked edit] inference OK; unmasked corners are pixel-identical: {masked_width}x{masked_height}")
+
+
         # Download and run the second selectable checkpoint. Verify the actual
         # weights and CPU inference, not just its UI metadata.
         image_engine.select_model("aom3a1")
@@ -167,7 +203,7 @@ def main() -> None:
             raise RuntimeError(f"AOM3A1 output exceeds the 512px resource cap: {aom_width}x{aom_height}")
         print(f"[AOM3A1] inference OK: {aom_width}x{aom_height}, {len(aom_payload)} bytes")
 
-    print("Neiro text, Russian NSFW prompt translation, Hassaku, AOM3A1, and image editing integration tests passed.")
+    print("Neiro text, Russian prompt translation, Hassaku, AOM3A1, full img2img and mask-scoped img2img tests passed.")
 
 
 if __name__ == "__main__":
