@@ -66,9 +66,19 @@ def test_non_explicit_prompt_does_not_get_nsfw_tags():
     assert "safe" in prompt.casefold()
 
 
-def test_explicit_prompt_rejects_underage_characters():
+@pytest.mark.parametrize(
+    "prompt",
+    (
+        "Хентай со школьницей, nude",
+        "Хентай с 16-летней героиней",
+        "Hentai with a 17-year-old character",
+        "Explicit image of a 15 year old character",
+        "NSFW character aged 16",
+    ),
+)
+def test_explicit_prompt_rejects_underage_characters(prompt):
     with pytest.raises(ValueError, match="совершеннолетние"):
-        image_tools._validate_prompt("Хентай со школьницей, nude")
+        image_tools._validate_prompt(prompt)
 
 
 def test_edit_templates_use_same_anima_model_and_no_extra_networks():
