@@ -50,7 +50,7 @@ ANIMA_QUANT_REPO = "https://huggingface.co/ifsin/Anima-Aesthetic"
 LICENSE_DOCUMENT = (
     "LICENSE-ANIMA-CircleStone.md",
     f"{ANIMA_LICENSE_REPO}/resolve/{ANIMA_LICENSE_REVISION}/LICENSE.md",
-    ("CircleStone Labs Non-Commercial License v1.2", "3. Distribution", "2(e)"),
+    ("Non-Commercial License v1.2", "3. Distribution", "2(e)"),
     10_000,
 )
 NOTICE_FILENAME = "NOTICE-ANIMA.txt"
