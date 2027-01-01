@@ -120,16 +120,10 @@ class MaskCanvas(QWidget):
         rect = self.target_rect()
         if not rect.isEmpty():
             painter.drawImage(rect, self.source)
-            overlay = QImage(self.mask.size(), QImage.Format.Format_ARGB32)
-            overlay.fill(Qt.GlobalColor.transparent)
-            mp = QPainter(overlay)
-            mp.setCompositionMode(QPainter.CompositionMode.CompositionMode_Source)
-            for y in range(self.mask.height()):
-                for x in range(self.mask.width()):
-                    if self.mask.pixelColor(x, y).red() > 127:
-                        overlay.setPixelColor(x, y, QColor(50, 165, 255, 95))
-            mp.end()
-            painter.drawImage(rect, overlay)
+            painter.save()
+            painter.setOpacity(0.30)
+            painter.drawImage(rect, self.mask)
+            painter.restore()
             painter.save()
             painter.translate(rect.topLeft())
             painter.scale(rect.width() / self.source.width(), rect.height() / self.source.height())
@@ -224,7 +218,13 @@ class ImageDialog(QDialog):
     def __init__(self, parent=None, initial_image: str | None = None):
         super().__init__(parent)
         self.setWindowTitle("Neiro — Anima Turbo")
-        self.resize(1200, 780)
+        screen = QApplication.primaryScreen()
+        if screen:
+            available = screen.availableGeometry()
+            self.resize(min(1200, max(900, available.width() - 40)),
+                        min(780, max(650, available.height() - 40)))
+        else:
+            self.resize(1200, 780)
         self.setMinimumSize(900, 650)
         self.engine = ImageEngine()
         self.source_image = initial_image
