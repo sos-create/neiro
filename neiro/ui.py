@@ -218,7 +218,7 @@ class ImageDialog(QDialog):
 
     def __init__(self, parent=None, initial_image: str | None = None):
         super().__init__(parent)
-        self.setWindowTitle("Neiro — Anima Turbo")
+        self.setWindowTitle("Neiro — Anima Aesthetic 1.1")
         screen = QApplication.primaryScreen()
         if screen:
             available = screen.availableGeometry()
@@ -259,7 +259,7 @@ class ImageDialog(QDialog):
         brand = QLabel("NEIRO")
         brand.setObjectName("brand")
         header.addWidget(brand)
-        title = QLabel("Anima Turbo v1.2 · генератор аниме")
+        title = QLabel("Anima Aesthetic 1.1 · генератор аниме")
         title.setObjectName("muted")
         header.addWidget(title, 1)
         self.ram_label = QLabel("CPU · лимит процесса ≤ 6 ГБ · русский ввод")
@@ -322,11 +322,11 @@ class ImageDialog(QDialog):
         left.addWidget(QLabel("Скорость / качество"))
         step_row = QHBoxLayout()
         self.steps = QSlider(Qt.Orientation.Horizontal)
-        self.steps.setRange(8, 12)
-        self.steps.setValue(8)
+        self.steps.setRange(8, 30)
+        self.steps.setValue(20)
         self.steps.valueChanged.connect(lambda value: self.steps_label.setText(f"{value} шагов"))
         step_row.addWidget(self.steps, 1)
-        self.steps_label = QLabel("8 шагов")
+        self.steps_label = QLabel("20 шагов")
         step_row.addWidget(self.steps_label)
         left.addLayout(step_row)
 
@@ -374,7 +374,7 @@ class ImageDialog(QDialog):
         self.preview.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         right.addWidget(self.preview, 1)
         self.status = QLabel(
-            "Anima Turbo загружена в комплект установки. Запросы пишутся по-русски напрямую."
+            "Anima Aesthetic 1.1 готова. Русский ввод напрямую; NSFW-теги добавляются по запросу."
         )
         self.status.setObjectName("status")
         self.status.setWordWrap(True)
