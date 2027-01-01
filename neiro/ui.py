@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import html
 import os
-import re
 import shutil
 import sys
 import traceback
@@ -27,6 +26,7 @@ from .image_tools import (
     ImageEngine,
     IMAGE_PROMPT_TRANSLATION_SYSTEM_PROMPT,
     preserve_russian_image_intent,
+    is_russian_clothing_removal_request,
 )
 from .paths import ATTACHMENTS_DIR, DATA_DIR, GENERATED_DIR
 from .storage import ChatStore
@@ -421,14 +421,7 @@ class ImageDialog(QDialog):
         prompt = self.prompt.toPlainText().strip()
         source_image = self.source_image
         strength = self.strength.value() / 100
-        major_edit = bool(source_image and re.search(
-            r"(раздень\w*|раздеть|раздет\w*|обнаж\w*|"
-            r"(?:убери|убрать|уберите|сними|снять|снимите)\s+(?:всю\s+)?"
-            r"(?:одежд\w*|плать\w*|куртк\w*|рубашк\w*|брюк\w*)|"
-            r"без\s+одежд\w*|nude|naked|undress|remove\s+(the\s+)?clothes?)",
-            prompt,
-            flags=re.IGNORECASE,
-        ))
+        major_edit = bool(source_image and is_russian_clothing_removal_request(prompt))
         mask_image = self.mask_image_path
         if major_edit and not mask_image:
             QMessageBox.information(
