@@ -88,9 +88,13 @@ class GlobalHotkeys(QAbstractNativeEventFilter):
             self.status.append("Глобальные клавиши не зарегистрированы.")
         return list(self.status)
 
-    def nativeEventFilter(self, event_type, message):
-        if event_type not in (b"windows_generic_MSG", b"windows_dispatcher_MSG", "windows_generic_MSG", "windows_dispatcher_MSG"):
-            return False, 0
+    def nativeEventFilter(self, event_type, message) -> bool:
+        try:
+            event_name = bytes(event_type)
+        except (TypeError, ValueError):
+            event_name = str(event_type).encode("ascii", errors="ignore")
+        if event_name not in (b"windows_generic_MSG", b"windows_dispatcher_MSG"):
+            return False
 
         try:
             native_message = ctypes.cast(
@@ -98,22 +102,22 @@ class GlobalHotkeys(QAbstractNativeEventFilter):
                 ctypes.POINTER(_HotkeyMessage),
             ).contents
         except (TypeError, ValueError, OSError):
-            return False, 0
+            return False
 
         if native_message.message != WM_HOTKEY:
-            return False, 0
+            return False
 
         hotkey_index = int(native_message.w_param) - 1
         if not 0 <= hotkey_index < len(DEFAULT_HOTKEYS):
-            return False, 0
+            return False
 
         hotkey = DEFAULT_HOTKEYS[hotkey_index]
         handler = self._handlers.get(hotkey.name)
         if handler is None or hotkey_index + 1 not in self._registered_ids:
-            return False, 0
+            return False
 
         handler()
-        return True, 0
+        return True
 
     def close(self) -> None:
         if self._user32 is not None:
