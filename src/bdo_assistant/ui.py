@@ -1,0 +1,505 @@
+from __future__ import annotations
+
+import threading
+import time
+from pathlib import Path
+from typing import Any, Callable
+
+from mss import mss
+from PySide6.QtCore import QObject, Qt, QTimer, Signal
+from PySide6.QtGui import QTextCursor
+from PySide6.QtWidgets import (
+    QComboBox,
+    QFormLayout,
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QMainWindow,
+    QMessageBox,
+    QPushButton,
+    QSpinBox,
+    QTextEdit,
+    QVBoxLayout,
+    QWidget,
+)
+
+from .capture import capture_single_frame
+from .commands import RussianCommandProcessor
+from .models import ModelManager, voice_model_path
+from .models_setup import download_voice_tiny
+from .paths import snapshot_dir
+from .search import search_web
+from .storage import ProfileStore
+from .voice import PushToTalkRecorder
+
+
+class _Signals(QObject):
+    task_result = Signal(str, object)
+    task_error = Signal(str)
+
+
+class MainWindow(QMainWindow):
+    def __init__(self) -> None:
+        super().__init__()
+        self.setWindowTitle("BDO Ninja Assistant")
+        self.resize(1120, 740)
+        self.setMinimumSize(900, 620)
+
+        self.store = ProfileStore()
+        self.commands = RussianCommandProcessor(self.store)
+        self.models = ModelManager(memory_limit_mb=850, default_timeout=120)
+        self.recorder = PushToTalkRecorder()
+        self._signals = _Signals(self)
+        self._signals.task_result.connect(self._on_task_result)
+        self._signals.task_error.connect(self._on_task_error)
+        self._busy = False
+        self._last_audio: Path | None = None
+
+        root = QWidget(self)
+        self.setCentralWidget(root)
+        layout = QVBoxLayout(root)
+        layout.setContentsMargins(18, 16, 18, 16)
+        layout.setSpacing(12)
+
+        header = QHBoxLayout()
+        title_stack = QVBoxLayout()
+        title = QLabel("BDO NINJA ASSISTANT")
+        title.setObjectName("heading")
+        subtitle = QLabel("Локальный центр управления персонажем · без автоматического управления игрой")
+        subtitle.setObjectName("subtitle")
+        title_stack.addWidget(title)
+        title_stack.addWidget(subtitle)
+        header.addLayout(title_stack)
+        header.addStretch(1)
+        self.state_label = QLabel("ГОТОВ · МОДЕЛИ ВЫГРУЖЕНЫ")
+        self.state_label.setObjectName("state")
+        header.addWidget(self.state_label)
+        layout.addLayout(header)
+
+        content = QHBoxLayout()
+        content.setSpacing(14)
+
+        left_panel = QFrame()
+        left_panel.setObjectName("panel")
+        left_layout = QVBoxLayout(left_panel)
+        left_layout.setSpacing(10)
+
+        output_title = QLabel("СООБЩЕНИЯ И ПОДСКАЗКИ")
+        output_title.setObjectName("sectionTitle")
+        left_layout.addWidget(output_title)
+
+        self.output = QTextEdit()
+        self.output.setReadOnly(True)
+        self.output.setAcceptRichText(False)
+        self.output.setPlaceholderText("Здесь будут ответы помощника, результаты поиска и распознанные сведения.")
+        self.output.setObjectName("output")
+        self.output.setTextInteractionFlags(
+            Qt.TextInteractionFlag.TextSelectableByMouse
+            | Qt.TextInteractionFlag.TextSelectableByKeyboard
+        )
+        left_layout.addWidget(self.output, 1)
+
+        input_row = QHBoxLayout()
+        self.command_input = QLineEdit()
+        self.command_input.setPlaceholderText(
+            "Например: уровень 58, нахожусь в Медии, AP 240, DP 310, Наследие"
+        )
+        self.command_input.returnPressed.connect(self._send_command)
+        self.send_button = QPushButton("Отправить")
+        self.send_button.setObjectName("primary")
+        self.send_button.clicked.connect(self._send_command)
+        input_row.addWidget(self.command_input, 1)
+        input_row.addWidget(self.send_button)
+        left_layout.addLayout(input_row)
+
+        actions = QHBoxLayout()
+        self.snapshot_button = QPushButton("Посмотреть экран")
+        self.snapshot_button.clicked.connect(self._request_snapshot)
+        self.voice_button = QPushButton("Удерживай для голоса")
+        self.voice_button.setToolTip("Нажми и удерживай, говори по-русски, отпусти для распознавания.")
+        self.voice_button.pressed.connect(self._start_voice)
+        self.voice_button.released.connect(self._stop_voice)
+        self.search_button = QPushButton("Найти в интернете")
+        self.search_button.clicked.connect(self._search)
+        actions.addWidget(self.snapshot_button)
+        actions.addWidget(self.voice_button)
+        actions.addWidget(self.search_button)
+        left_layout.addLayout(actions)
+
+        content.addWidget(left_panel, 7)
+
+        side_panel = QFrame()
+        side_panel.setObjectName("panel")
+        side_panel.setMinimumWidth(280)
+        side_layout = QVBoxLayout(side_panel)
+        side_layout.setSpacing(9)
+
+        profile_title = QLabel("ПРОФИЛЬ ПЕРСОНАЖА")
+        profile_title.setObjectName("sectionTitle")
+        side_layout.addWidget(profile_title)
+
+        self.profile_values: dict[str, QLabel] = {}
+        form = QFormLayout()
+        form.setHorizontalSpacing(12)
+        form.setVerticalSpacing(8)
+        for key, caption in (
+            ("character_name", "Имя"),
+            ("game_class", "Класс"),
+            ("specialization", "Специализация"),
+            ("level", "Уровень"),
+            ("location", "Локация"),
+            ("ap", "AP"),
+            ("dp", "DP"),
+            ("skill_points", "Очки навыков"),
+        ):
+            value = QLabel("—")
+            value.setObjectName("profileValue")
+            value.setWordWrap(True)
+            self.profile_values[key] = value
+            label = QLabel(caption)
+            label.setObjectName("muted")
+            form.addRow(label, value)
+        side_layout.addLayout(form)
+
+        self.specialization = QComboBox()
+        self.specialization.addItems(["Не выбрана", "Наследие", "Пробуждение"])
+        self.specialization.currentTextChanged.connect(self._specialization_changed)
+        side_layout.addWidget(QLabel("Быстрая настройка специализации"))
+        side_layout.addWidget(self.specialization)
+
+        divider = QFrame()
+        divider.setFrameShape(QFrame.Shape.HLine)
+        divider.setObjectName("divider")
+        side_layout.addWidget(divider)
+
+        side_layout.addWidget(QLabel("ЭКИПИРОВКА"))
+        self.equipment_label = QLabel("Экипировка пока не указана.")
+        self.equipment_label.setWordWrap(True)
+        self.equipment_label.setObjectName("body")
+        side_layout.addWidget(self.equipment_label)
+
+        side_layout.addWidget(QLabel("РЕСУРСЫ"))
+        self.resources_label = QLabel("Ресурсы пока не указаны.")
+        self.resources_label.setWordWrap(True)
+        self.resources_label.setObjectName("body")
+        side_layout.addWidget(self.resources_label)
+
+        side_layout.addWidget(QLabel("КВЕСТЫ"))
+        self.quests_label = QLabel("Квесты пока не указаны.")
+        self.quests_label.setWordWrap(True)
+        self.quests_label.setObjectName("body")
+        side_layout.addWidget(self.quests_label)
+        side_layout.addStretch(1)
+
+        self.monitor = QSpinBox()
+        self.monitor.setRange(0, 15)
+        self.monitor.setPrefix("Монитор ")
+        self._detect_monitors()
+        monitor_row = QHBoxLayout()
+        monitor_row.addWidget(QLabel("Снимок с:"))
+        monitor_row.addWidget(self.monitor)
+        side_layout.addLayout(monitor_row)
+
+        memory_note = QLabel(
+            "Модели хранятся на диске. OCR и голос запускаются по запросу "
+            "в отдельных процессах и выгружаются после задачи."
+        )
+        memory_note.setWordWrap(True)
+        memory_note.setObjectName("muted")
+        side_layout.addWidget(memory_note)
+
+        self.download_voice_button = QPushButton("Скачать модель русской речи")
+        self.download_voice_button.clicked.connect(self._download_voice_model)
+        side_layout.addWidget(self.download_voice_button)
+
+        warning = QLabel(
+            "Важно: разрешение Pearl Abyss на сторонний снимок экрана не подтверждено. "
+            "Не используй приложение одновременно с BDO до ответа поддержки."
+        )
+        warning.setWordWrap(True)
+        warning.setObjectName("warning")
+        side_layout.addWidget(warning)
+        content.addWidget(side_panel, 3)
+        layout.addLayout(content, 1)
+
+        self.setStyleSheet(
+            """
+            QMainWindow, QWidget { background: #10141c; color: #e8edf5; }
+            QLabel#heading { font-size: 22px; font-weight: 700; letter-spacing: 2px; }
+            QLabel#subtitle { color: #91a0b6; font-size: 11px; }
+            QLabel#state { color: #81d8ad; font-size: 10px; font-weight: 700; }
+            QFrame#panel { background: #191f2b; border: 1px solid #293346; border-radius: 12px; }
+            QLabel#sectionTitle { color: #9fb5d4; font-size: 11px; font-weight: 700; letter-spacing: 1px; }
+            QLabel#muted { color: #91a0b6; font-size: 10px; }
+            QLabel#profileValue { color: #f0f4fa; font-size: 12px; font-weight: 600; }
+            QLabel#body { color: #bac5d5; font-size: 11px; }
+            QLabel#warning { color: #f1c47b; background: #302719; border: 1px solid #604b2c; padding: 9px; border-radius: 8px; font-size: 10px; }
+            QTextEdit#output { background: #0b0e14; border: 1px solid #303a4d; border-radius: 8px; padding: 10px; color: #dce5f2; font-size: 12px; }
+            QLineEdit, QComboBox, QSpinBox { background: #222b3a; border: 1px solid #37465f; padding: 8px; border-radius: 6px; min-height: 20px; }
+            QPushButton { background: #2a3445; border: 1px solid #3a4860; padding: 9px 12px; border-radius: 7px; }
+            QPushButton:hover { background: #35435a; }
+            QPushButton:disabled { color: #677387; background: #202734; }
+            QPushButton#primary { background: #285d56; border-color: #347d70; font-weight: 600; }
+            QPushButton#primary:hover { background: #327368; }
+            QFrame#divider { color: #303b4e; }
+            """
+        )
+
+        self._append(
+            "Помощник запущен. Экран не анализируется в фоне. "
+            "Сообщи уровень, локацию, AP/DP, экипировку и ресурсы — данные сохранятся локально."
+        )
+        self._refresh_profile()
+
+    def _detect_monitors(self) -> None:
+        try:
+            with mss() as capture:
+                count = max(1, len(capture.monitors) - 1)
+            self.monitor.setRange(0, count - 1)
+        except Exception:
+            self.monitor.setRange(0, 0)
+
+    def _append(self, message: str) -> None:
+        cursor = self.output.textCursor()
+        cursor.movePosition(QTextCursor.MoveOperation.End)
+        cursor.insertText(message + "\n\n")
+        self.output.setTextCursor(cursor)
+        self.output.ensureCursorVisible()
+
+    def _send_command(self) -> None:
+        text = self.command_input.text().strip()
+        if not text:
+            return
+        self.command_input.clear()
+        self._append("Ты: " + text)
+        try:
+            result = self.commands.process(text)
+            self._append("Помощник: " + result.reply)
+            self._refresh_profile()
+        except Exception as exc:
+            self._append("Ошибка сохранения: " + str(exc))
+
+    def _specialization_changed(self, value: str) -> None:
+        if value not in {"Наследие", "Пробуждение"}:
+            return
+        self.store.update_profile({"specialization": value})
+        self._refresh_profile()
+
+    def _refresh_profile(self) -> None:
+        profile = self.store.get_profile()
+        for field, label in self.profile_values.items():
+            value = profile.get(field)
+            label.setText("—" if value in (None, "") else str(value))
+
+        specialization = profile.get("specialization") or ""
+        desired = specialization if specialization in {"Наследие", "Пробуждение"} else "Не выбрана"
+        self.specialization.blockSignals(True)
+        self.specialization.setCurrentText(desired)
+        self.specialization.blockSignals(False)
+
+        equipment = self.store.get_equipment()
+        self.equipment_label.setText(
+            "\n".join(f"{item['slot']}: {item['item_name']}" for item in equipment[-8:])
+            or "Экипировка пока не указана."
+        )
+        resources = self.store.get_resources()
+        self.resources_label.setText(
+            "\n".join(f"{item['name']}: {item['amount']:g} {item['unit']}" for item in resources[:8])
+            or "Ресурсы пока не указаны."
+        )
+        quests = self.store.get_quests()
+        self.quests_label.setText(
+            "\n".join(f"{item['name']} — {item['status']}" for item in quests[:6])
+            or "Квесты пока не указаны."
+        )
+
+    def _request_snapshot(self) -> None:
+        if self._busy:
+            self._append("Сейчас выполняется другая задача. Дождись её завершения.")
+            return
+        self._append("Снимок экрана запрошен. Приложение временно скроется и захватит один кадр.")
+        self.hide()
+        QTimer.singleShot(350, self._take_snapshot)
+
+    def _take_snapshot(self) -> None:
+        try:
+            info = capture_single_frame(
+                self.monitor.value(),
+                snapshot_dir() / "latest.png",
+            )
+            self.showNormal()
+            self.raise_()
+            self.activateWindow()
+            self._append(
+                f"Снимок сохранён: {info.source_width}×{info.source_height} → "
+                f"{info.output_width}×{info.output_height}. Непрерывного захвата нет."
+            )
+            self._start_task(
+                "ocr",
+                lambda: self.models.run_task(
+                    "ocr",
+                    {"image_path": str(info.path)},
+                    timeout=60,
+                ),
+            )
+        except Exception as exc:
+            self.showNormal()
+            self.raise_()
+            self._append("Не удалось сделать снимок: " + str(exc))
+
+    def _start_voice(self) -> None:
+        if self._busy:
+            return
+        try:
+            self.recorder.start()
+            self.state_label.setText("ИДЁТ ЗАПИСЬ · ОТПУСТИ КНОПКУ ДЛЯ РАСПОЗНАВАНИЯ")
+        except Exception as exc:
+            self._append("Голосовой ввод: " + str(exc))
+
+    def _stop_voice(self) -> None:
+        if not self.recorder.is_recording:
+            return
+        destination = snapshot_dir() / f"voice-{int(time.time() * 1000)}.wav"
+        try:
+            audio_path = self.recorder.stop(destination)
+        except Exception as exc:
+            self._append("Голосовой ввод: " + str(exc))
+            self.state_label.setText("ГОТОВ · МОДЕЛИ ВЫГРУЖЕНЫ")
+            return
+
+        model_path = voice_model_path()
+        if not (model_path / "model.bin").is_file():
+            audio_path.unlink(missing_ok=True)
+            self._append(
+                "Локальная модель речи не установлена. Нажми «Скачать модель русской речи». "
+                "Распознавание выполняется на компьютере, без платного сервера."
+            )
+            return
+
+        self._last_audio = audio_path
+        self._start_task(
+            "transcribe",
+            lambda: self.models.run_task(
+                "transcribe",
+                {"audio_path": str(audio_path), "model_path": str(model_path)},
+                timeout=180,
+            ),
+        )
+
+    def _download_voice_model(self) -> None:
+        model_path = voice_model_path()
+        if (model_path / "model.bin").is_file():
+            self._append("Модель речи уже установлена: " + str(model_path))
+            return
+        self._append("Начинаю однократную загрузку Whisper Tiny. После загрузки модель останется на диске.")
+        self._start_task("download_voice", download_voice_tiny)
+
+    def _search(self) -> None:
+        query = self.command_input.text().strip()
+        if not query:
+            self._append("Введи, что именно нужно найти, затем нажми «Найти в интернете».")
+            return
+        self.command_input.clear()
+        self._append("Поиск: " + query)
+        self._start_task("search", lambda: search_web(query, max_results=5))
+
+    def _start_task(self, kind: str, task: Callable[[], Any]) -> None:
+        if self._busy:
+            self._append("Диспетчер занят: дождись завершения текущей задачи.")
+            return
+        self._busy = True
+        self._set_controls_enabled(False)
+        self.state_label.setText("ВЫПОЛНЯЕТСЯ: " + kind.upper())
+
+        def run() -> None:
+            try:
+                result = task()
+                self._signals.task_result.emit(kind, result)
+            except Exception as exc:
+                self._signals.task_error.emit(f"{kind}: {exc}")
+
+        threading.Thread(target=run, name=f"assistant-{kind}", daemon=True).start()
+
+    def _set_controls_enabled(self, enabled: bool) -> None:
+        self.send_button.setEnabled(enabled)
+        self.snapshot_button.setEnabled(enabled)
+        self.search_button.setEnabled(enabled)
+        self.voice_button.setEnabled(enabled)
+        self.download_voice_button.setEnabled(enabled)
+        self.command_input.setEnabled(enabled)
+        self.monitor.setEnabled(enabled)
+
+    def _on_task_result(self, kind: str, result: Any) -> None:
+        self._busy = False
+        self._set_controls_enabled(True)
+        self.state_label.setText("ГОТОВ · МОДЕЛИ ВЫГРУЖЕНЫ")
+
+        if kind == "download_voice":
+            self._append("Модель русской речи сохранена на диск: " + str(result))
+            return
+
+        if kind == "ocr":
+            text = str(result.get("text", "")).strip()
+            peak = result.get("peak_rss_mb", "—")
+            self._append(f"OCR завершён. Пиковая память рабочего процесса: {peak} МБ.")
+            if not text:
+                self._append("Текст на снимке не распознан. Ничего не записано в профиль.")
+                return
+            self._append("Распознанный текст:\n" + text)
+            answer = QMessageBox.question(
+                self,
+                "Подтверждение данных",
+                "OCR нашёл текст на снимке. Разобрать его и сохранить однозначно "
+                "распознанные сведения в профиль персонажа?\n\n" + text[:1800],
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            )
+            if answer == QMessageBox.StandardButton.Yes:
+                parsed = self.commands.process(text, source="screen_ocr")
+                self._append("Результат сохранения: " + parsed.reply)
+                self._refresh_profile()
+            else:
+                self._append("Профиль не изменён. Распознанный текст оставлен только в сообщениях.")
+            return
+
+        if kind == "transcribe":
+            if self._last_audio is not None:
+                self._last_audio.unlink(missing_ok=True)
+                self._last_audio = None
+            transcript = str(result.get("text", "")).strip()
+            self._append(
+                f"Голос распознан (язык: {result.get('language', 'ru')}): "
+                f"{transcript or 'речь не распознана'}"
+            )
+            if transcript:
+                self._append("Помощник: " + self.commands.process(transcript, source="voice").reply)
+                self._refresh_profile()
+            return
+
+        if kind == "search":
+            if not result:
+                self._append("Поиск не вернул результатов.")
+                return
+            for index, item in enumerate(result, start=1):
+                self._append(f"{index}. {item.title}\n{item.snippet}\n{item.url}")
+            self._append("Результаты получены из интернета. Проверяй дату публикации и актуальность патча.")
+            return
+
+    def _on_task_error(self, message: str) -> None:
+        self._busy = False
+        self._set_controls_enabled(True)
+        self.state_label.setText("ГОТОВ · МОДЕЛИ ВЫГРУЖЕНЫ")
+        self._append("Задача не выполнена: " + message)
+        if self._last_audio is not None:
+            self._last_audio.unlink(missing_ok=True)
+            self._last_audio = None
+
+    def closeEvent(self, event) -> None:  # noqa: N802 - Qt method name
+        if self.recorder.is_recording:
+            try:
+                self.recorder.stop(snapshot_dir() / "discarded.wav").unlink(missing_ok=True)
+            except Exception:
+                pass
+        self.store.close()
+        event.accept()

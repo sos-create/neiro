@@ -1,0 +1,71 @@
+name: Windows Build and Tests
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+jobs:
+  test-and-build:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install app, optional local-model backends, and development tools
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev,vision,voice,search]"
+
+      - name: Lint
+        run: ruff check .
+
+      - name: Compile Python
+        run: python -m compileall -q src main.py
+
+      - name: Unit tests
+        run: python -m pytest -q
+
+      - name: Build Windows executable
+        run: >
+          pyinstaller --noconfirm --clean --onefile --windowed
+          --collect-all PySide6
+          --collect-all rapidocr_onnxruntime
+          --collect-all onnxruntime
+          --collect-all faster_whisper
+          --collect-all ctranslate2
+          --collect-all sounddevice
+          --collect-all ddgs
+          --collect-all huggingface_hub
+          --name BDO-Ninja-Assistant main.py
+
+      - name: Verify executable
+        shell: pwsh
+        run: |
+          if (!(Test-Path "dist/BDO-Ninja-Assistant.exe")) {
+            throw "PyInstaller output was not created"
+          }
+          $file = Get-Item "dist/BDO-Ninja-Assistant.exe"
+          if ($file.Length -lt 1000000) {
+            throw "The executable is unexpectedly small: $($file.Length) bytes"
+          }
+          $file | Format-List Name,Length
+
+      - name: Upload executable
+        uses: actions/upload-artifact@v4
+        with:
+          name: BDO-Ninja-Assistant-Windows
+          path: dist/BDO-Ninja-Assistant.exe
+          if-no-files-found: error
+          retention-days: 14
