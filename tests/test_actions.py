@@ -35,5 +35,7 @@ def test_natural_questions_and_short_build_queries_are_routed_to_search() -> Non
     assert is_general_question("Почему не работает оверлей")
     assert is_general_question("Билд Ниндзя Наследие PvE")
     assert is_general_question("Подбери кристаллы для Ниндзя")
+    assert is_general_question("Покажи билд Ниндзя Наследие")
+    assert is_general_question("Мне нужен гайд по прокачке")
     assert not is_general_question("уровень 58, AP 240, DP 310")
     assert not is_general_question("Нужно позже изучить цепочку квестов")
