@@ -331,6 +331,9 @@ class MainWindow(QMainWindow):
         self.hotkey_status_label.setText("\n".join(lines))
 
     def _configure_hotkeys(self) -> None:
+        previous_hotkeys = self.hotkeys.hotkeys
+        self.hotkeys.close()
+
         dialog = QDialog(self)
         dialog.setWindowTitle("Настройка горячих клавиш")
         dialog.setMinimumWidth(430)
@@ -338,13 +341,14 @@ class MainWindow(QMainWindow):
 
         hint = QLabel(
             "Выбери сочетание для каждого действия. Используются Ctrl+Shift и одна "
-            "латинская буква или цифра. Alt и системная клавиша Win отключены, "
-            "чтобы снизить риск пересечения с игровыми командами."
+            "латинская буква или цифра. Перед записью включи английскую раскладку. "
+            "Alt и системная клавиша Win отключены, чтобы снизить риск пересечения "
+            "с игровыми командами."
         )
         hint.setWordWrap(True)
         layout.addWidget(hint)
 
-        current = {item.name: item for item in self.hotkeys.hotkeys}
+        current = {item.name: item for item in previous_hotkeys}
         editors = {}
         form = QFormLayout()
         form.setVerticalSpacing(10)
@@ -366,12 +370,15 @@ class MainWindow(QMainWindow):
         footer.addWidget(buttons)
         layout.addLayout(footer)
 
+        selected_hotkeys = None
+
         def reset_defaults() -> None:
             defaults = {item.name: item for item in DEFAULT_HOTKEYS}
             for name, editor in editors.items():
                 editor.setKeySequence(QKeySequence(defaults[name].label))
 
         def apply_settings() -> None:
+            nonlocal selected_hotkeys
             try:
                 selected = tuple(
                     parse_hotkey_sequence(
@@ -387,24 +394,28 @@ class MainWindow(QMainWindow):
 
             try:
                 save_hotkey_settings(selected)
-                self.hotkey_config = selected
-                status = self.hotkeys.reconfigure(QApplication.instance(), selected)
-            except (OSError, ValueError, RuntimeError) as exc:
+            except OSError as exc:
                 QMessageBox.critical(
                     dialog,
                     "Не удалось сохранить настройки",
-                    "Сочетания не применены: " + str(exc),
+                    "Сочетания не изменены: " + str(exc),
                 )
                 return
 
-            self._update_hotkey_status(status)
-            self._append("Горячие клавиши обновлены. Перезапуск программы не требуется.")
+            selected_hotkeys = selected
             dialog.accept()
 
         defaults_button.clicked.connect(reset_defaults)
         buttons.accepted.connect(apply_settings)
         buttons.rejected.connect(dialog.reject)
         dialog.exec()
+
+        active_hotkeys = selected_hotkeys or previous_hotkeys
+        self.hotkey_config = active_hotkeys
+        status = self.hotkeys.reconfigure(QApplication.instance(), active_hotkeys)
+        self._update_hotkey_status(status)
+        if selected_hotkeys is not None:
+            self._append("Горячие клавиши обновлены. Перезапуск программы не требуется.")
 
     def _detect_monitors(self) -> None:
         try:
