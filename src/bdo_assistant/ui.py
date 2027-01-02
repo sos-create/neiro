@@ -10,6 +10,7 @@ from mss import mss
 from PySide6.QtCore import QObject, QTimer, Signal
 from PySide6.QtGui import QTextCursor
 from PySide6.QtWidgets import (
+    QApplication,
     QComboBox,
     QFormLayout,
     QFrame,
@@ -29,7 +30,9 @@ from .actions import COMMAND_HELP, is_general_question, parse_app_command
 from .capture import capture_single_frame
 from .commands import RussianCommandProcessor
 from .display_mode import detect_display_mode
+from .hotkeys import GlobalHotkeys
 from .overlay import GameOverlay
+from .quick_input import QuickInputOverlay
 from .models import ModelManager, voice_model_path
 from .models_setup import download_voice_tiny
 from .paths import snapshot_dir
@@ -63,6 +66,8 @@ class MainWindow(QMainWindow):
             "Помощник готов. Команда /help показывает доступные команды."
         )
         self.overlay = GameOverlay()
+        self.quick_input = QuickInputOverlay()
+        self.quick_input.submitted.connect(self._submit_quick_input)
 
         root = QWidget(self)
         self.setCentralWidget(root)
@@ -147,6 +152,14 @@ class MainWindow(QMainWindow):
         self.display_mode_label.setObjectName("muted")
         self.display_mode_label.setWordWrap(True)
         left_layout.addWidget(self.display_mode_label)
+
+        self.hotkey_status_label = QLabel(
+            "Вопрос — Ctrl+Shift+Space · Голос — Ctrl+Shift+V\n"
+            "Показать/скрыть ответы — Ctrl+Shift+O · Скрыть — Ctrl+Shift+H"
+        )
+        self.hotkey_status_label.setObjectName("muted")
+        self.hotkey_status_label.setWordWrap(True)
+        left_layout.addWidget(self.hotkey_status_label)
 
         content.addWidget(left_panel, 7)
 
@@ -271,6 +284,26 @@ class MainWindow(QMainWindow):
             "Сообщи уровень, локацию, AP/DP, экипировку и ресурсы — данные сохранятся локально. "
             "Спросить о сохранённых данных можно обычной фразой: «покажи мою экипировку»."
         )
+        self.hotkeys = GlobalHotkeys(
+            {
+                "show_input": self._show_quick_input,
+                "toggle_voice": self._toggle_voice_hotkey,
+                "toggle_overlay": self._toggle_overlay_hotkey,
+                "hide_overlay": self._hide_overlay,
+            }
+        )
+        hotkey_status = self.hotkeys.install(QApplication.instance())
+        failed_hotkeys = [
+            item for item in hotkey_status if "не зарегистрировано" in item
+        ]
+        if failed_hotkeys:
+            self.hotkey_status_label.setText(
+                "Часть горячих клавиш занята другой программой:\n"
+                + "\n".join(failed_hotkeys)
+            )
+        elif hotkey_status and "только в Windows" in hotkey_status[0]:
+            self.hotkey_status_label.setText(hotkey_status[0])
+
         self._refresh_profile()
 
     def _detect_monitors(self) -> None:
@@ -370,9 +403,39 @@ class MainWindow(QMainWindow):
     def _show_overlay(self) -> None:
         self.overlay.show_message(self._last_assistant_message, self.monitor.value())
         self._append(
-            "Оверлей включён. Переключись в игру. Если его не видно в эксклюзивном Fullscreen, "
-            "выбери в настройках BDO режим «Без рамки / Borderless»."
+            "Оверлей включён поверх рабочего стола и Borderless. "
+            "Игру сворачивать не нужно. Эксклюзивный Fullscreen может скрыть внешнюю панель."
         )
+
+    def _show_quick_input(self) -> None:
+        self.overlay.show_message(
+            "Открыта строка вопроса. Введи текст и нажми Enter.",
+            self.monitor.value(),
+        )
+        self.quick_input.show_input(self.monitor.value())
+
+    def _submit_quick_input(self, text: str) -> None:
+        value = text.strip()
+        if not value:
+            return
+        self.overlay.show_message(
+            "Запрос принят. Подготавливаю ответ…",
+            self.monitor.value(),
+        )
+        self.command_input.setText(value)
+        self._send_command()
+
+    def _toggle_voice_hotkey(self) -> None:
+        if self.recorder.is_recording:
+            self._stop_voice()
+        else:
+            self._start_voice()
+
+    def _toggle_overlay_hotkey(self) -> None:
+        if self.overlay.isVisible():
+            self._hide_overlay()
+        else:
+            self._show_overlay()
 
     def _hide_overlay(self) -> None:
         self.overlay.hide_overlay()
@@ -457,9 +520,14 @@ class MainWindow(QMainWindow):
         try:
             self.recorder.start()
             self._set_recording_controls(True)
-            self.state_label.setText("ИДЁТ ЗАПИСЬ · ОТПУСТИ КНОПКУ ДЛЯ РАСПОЗНАВАНИЯ")
+            self.state_label.setText("ИДЁТ ЗАПИСЬ · ПОВТОРНО НАЖМИ Ctrl+Shift+V ДЛЯ ЗАВЕРШЕНИЯ")
+            self.overlay.show_message(
+                "Слушаю… Повторно нажми Ctrl+Shift+V, чтобы распознать вопрос.",
+                self.monitor.value(),
+            )
         except (RuntimeError, OSError) as exc:
             self._append("Голосовой ввод: " + str(exc))
+            self.overlay.show_message("Ошибка голосового ввода: " + str(exc), self.monitor.value())
 
     def _stop_voice(self) -> None:
         if not self.recorder.is_recording:
@@ -470,6 +538,7 @@ class MainWindow(QMainWindow):
         except (RuntimeError, OSError) as exc:
             self._set_recording_controls(False)
             self._append("Голосовой ввод: " + str(exc))
+            self.overlay.show_message("Голосовой ввод: " + str(exc), self.monitor.value())
             self.state_label.setText("ГОТОВ · МОДЕЛИ ВЫГРУЖЕНЫ")
             return
 
@@ -481,8 +550,14 @@ class MainWindow(QMainWindow):
                 "Локальная модель речи не установлена. Нажми «Скачать модель русской речи». "
                 "Распознавание выполняется на компьютере, без платного сервера."
             )
+            self.overlay.show_message(
+                "Не установлена локальная модель русской речи. "
+                "Открой окно помощника и скачай Whisper Tiny.",
+                self.monitor.value(),
+            )
             return
 
+        self.overlay.show_message("Речь записана. Распознаю вопрос…", self.monitor.value())
         self._last_audio = audio_path
         self._start_task(
             "transcribe",
@@ -613,9 +688,11 @@ class MainWindow(QMainWindow):
                 f"{transcript or 'речь не распознана'}"
             )
             if transcript:
-                voice_result = self.commands.process(transcript, source="voice")
-                self._reply(voice_result.reply)
+                self.command_input.setText(transcript)
+                self._send_command()
                 self._refresh_profile()
+            else:
+                self.overlay.show_message("Речь не распознана. Попробуй ещё раз.", self.monitor.value())
             return
 
         if kind == "search":
@@ -638,11 +715,15 @@ class MainWindow(QMainWindow):
         self._set_controls_enabled(True)
         self.state_label.setText("ГОТОВ · МОДЕЛИ ВЫГРУЖЕНЫ")
         self._append("Задача не выполнена: " + message)
+        if self.overlay.isVisible():
+            self.overlay.show_message("Ошибка помощника:\n" + message, self.monitor.value())
         if self._last_audio is not None:
             self._last_audio.unlink(missing_ok=True)
             self._last_audio = None
 
     def closeEvent(self, event) -> None:
+        self.hotkeys.close()
+        self.quick_input.close()
         self.overlay.close()
         if self.recorder.is_recording:
             try:
