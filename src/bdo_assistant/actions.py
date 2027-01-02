@@ -18,11 +18,11 @@ COMMAND_HELP = (
     "/overlay toggle — включить или выключить панель\n"
     "/overlay text ТЕКСТ — вывести свой текст поверх игры\n"
     "/screen mode — проверить тип окна игры\n"
-    "/search ЗАПРОС — найти информацию в интернете\n"
+    "/search ЗАПРОС или /ask ЗАПРОС — найти ответ в интернете\n"
     "/note ТЕКСТ — сохранить заметку\n\n"
     "То же самое можно написать обычной фразой: «покажи поверх игры», "
-    "«скрой оверлей», «проверь режим экрана». Вопросы вроде «как играть за Ниндзя?» "
-    "отправляются в поиск, а вопросы о твоём профиле обрабатываются локально.\n"
+    "«скрой оверлей», «найди билд Ниндзя Наследие PvE», «проверь режим экрана». "
+    "Вопросы о твоём профиле обрабатываются локально.\n"
     "Помощник не нажимает клавиши, не двигает мышь и не управляет персонажем."
 )
 
@@ -45,7 +45,7 @@ def parse_app_command(text: str) -> AppCommand | None:
         head, _, tail = raw.partition(" ")
         command = head.casefold()
         argument = tail.strip()
-        if command == "/search" and argument:
+        if command in {"/search", "/ask"} and argument:
             return AppCommand("search", argument)
         if command == "/note" and argument:
             return AppCommand("note", argument)
@@ -101,7 +101,8 @@ def parse_app_command(text: str) -> AppCommand | None:
         return AppCommand("screen_mode")
 
     search_match = re.match(
-        r"^(?:найди в интернете|поищи в интернете|поиск)\s*[:=]?\s*(.+)$",
+        r"^(?:найди(?: мне)?|поищи(?: мне)?|найди в интернете|поищи в интернете|поиск)"
+        r"\s*[:=]?\s*(.+)$",
         raw,
         re.IGNORECASE,
     )
@@ -112,12 +113,14 @@ def parse_app_command(text: str) -> AppCommand | None:
 
 
 def is_general_question(text: str) -> bool:
-    """Recognize natural-language questions that should use web search by default."""
+    """Recognize natural questions and short guide/build queries for web search."""
     normalized = _normalize(text)
     if normalized.endswith("?"):
         return True
     return re.match(
         r"^(?:как|почему|где|когда|какой|какая|какие|что такое|зачем|чем|"
-        r"можно ли|стоит ли|нужно ли|подскажи|расскажи)\b",
+        r"можно ли|стоит ли|нужно ли|подскажи|расскажи|найди|поищи|"
+        r"подбери|сравни|объясни|распиши|билд|гайд|гайды|комбо|ротация|"
+        r"прокачка|фарм|кристаллы|артефакты|расходники)\b",
         normalized,
     ) is not None
