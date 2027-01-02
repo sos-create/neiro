@@ -337,9 +337,8 @@ class MainWindow(QMainWindow):
             return
         if action.name == "note":
             try:
-                result = self.commands.process(action.argument)
+                result = self.commands.save_note(action.argument)
                 self._reply(result.reply)
-                self._refresh_profile()
             except (ValueError, OSError, RuntimeError) as exc:
                 self._append("Ошибка сохранения заметки: " + str(exc))
             return
