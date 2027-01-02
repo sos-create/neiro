@@ -45,6 +45,14 @@ class RussianCommandProcessor:
         )[0]
         return value.strip(" \t\r\n.,;:!?")[:limit]
 
+    def save_note(self, text: str) -> CommandResult:
+        """Save explicit note text without interpreting it as character data."""
+        content = text.strip()
+        if not content:
+            return CommandResult("Укажи текст после команды /note.")
+        self.store.add_note(content)
+        return CommandResult("Заметка сохранена.", saved_as_note=True)
+
     def _answer_saved_question(self, text: str) -> str | None:
         normalized = self._normalized(text)
         question_like = any(
