@@ -88,8 +88,8 @@ jobs:
           $uiProcess = Start-Process -FilePath $exe -ArgumentList @("--smoke-ui") -Wait -PassThru -WindowStyle Hidden
           if ($uiProcess.ExitCode -ne 0) { throw "Packaged UI smoke test exited with code $($uiProcess.ExitCode)" }
           if (!(Test-Path (Join-Path $uiData "profile.sqlite3"))) { throw "Packaged UI did not initialize its isolated profile database" }
-          Remove-Item Env:\\BDO_ASSISTANT_HOME -ErrorAction SilentlyContinue
-          Remove-Item Env:\\QT_QPA_PLATFORM -ErrorAction SilentlyContinue
+          Remove-Item Env:BDO_ASSISTANT_HOME -ErrorAction SilentlyContinue
+          Remove-Item Env:QT_QPA_PLATFORM -ErrorAction SilentlyContinue
           Remove-Item $uiData -Recurse -Force
 
           $file | Format-List Name,Length
