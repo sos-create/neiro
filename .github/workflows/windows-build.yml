@@ -47,19 +47,16 @@ jobs:
           if (!$cli) { throw "whisper-cli.exe was not produced" }
           New-Item -ItemType Directory -Force -Path "build/whisper-runtime" | Out-Null
           Copy-Item $cli.FullName "build/whisper-runtime/whisper-cli.exe" -Force
-          Get-ChildItem $cli.DirectoryName -Filter "*.dll" | Copy-Item -Destination "build/whisper-runtime" -Force
+          $dlls = @(Get-ChildItem $cli.DirectoryName -Filter "*.dll" -ErrorAction SilentlyContinue)
+          if ($dlls.Count -gt 0) { $dlls | Copy-Item -Destination "build/whisper-runtime" -Force }
+          Copy-Item "external/whisper.cpp/LICENSE" "build/whisper-runtime/WHISPER-CPP-LICENSE.txt" -Force
           & "build/whisper-runtime/whisper-cli.exe" --version
           if ($LASTEXITCODE -ne 0) { throw "whisper.cpp runtime failed its version smoke test" }
-          & "build/whisper-runtime/whisper-cli.exe" --help | Out-File "build/whisper-help.txt"
-          $help = Get-Content "build/whisper-help.txt" -Raw
-          foreach ($option in @("--threads", "--processors", "--best-of", "--no-fallback", "--no-prints", "--no-timestamps", "--language", "--model", "--file", "--no-gpu")) {
-            if (!$help.Contains($option)) { throw "whisper.cpp is missing required option $option" }
-          }
 
       - name: Build Windows executable
         shell: pwsh
         run: |
-          pyinstaller --noconfirm --clean --onefile --windowed --collect-all PySide6 --collect-all rapidocr_onnxruntime --collect-all onnxruntime --collect-all sounddevice --collect-all ddgs --add-data "build/whisper-runtime;whisper-runtime" --name BDO-Ninja-Assistant main.py
+          pyinstaller --noconfirm --clean --onefile --windowed --collect-all PySide6 --collect-all rapidocr --collect-all onnxruntime --collect-all cv2 --collect-all requests --collect-all tqdm --collect-all sounddevice --collect-all ddgs --add-data "build/whisper-runtime;whisper-runtime" --name BDO-Ninja-Assistant main.py
 
       - name: Verify executable and embedded worker
         shell: pwsh

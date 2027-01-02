@@ -337,7 +337,7 @@ class MainWindow(QMainWindow):
                 lambda: self.models.run_task(
                     "ocr",
                     {"image_path": str(info.path)},
-                    timeout=60,
+                    timeout=180,
                 ),
             )
         except (OSError, ValueError, RuntimeError) as exc:
@@ -459,7 +459,16 @@ class MainWindow(QMainWindow):
             if not text:
                 self._append("Текст на снимке не распознан. Ничего не записано в профиль.")
                 return
-            self._append("Распознанный текст:\n" + text)
+            self._append("Распознанный текст (" + str(result.get("language_model", "OCR")) + "):")
+            for line in result.get("lines", [])[:80]:
+                region = str(line.get("region", "экран"))
+                x = float(line.get("x", 0.0)) * 100
+                y = float(line.get("y", 0.0)) * 100
+                confidence = float(line.get("confidence", 0.0)) * 100
+                self._append(
+                    f"[{region}, X {x:.0f}%, Y {y:.0f}%, уверенность {confidence:.0f}%] "
+                    + str(line.get("text", ""))
+                )
             answer = QMessageBox.question(
                 self,
                 "Подтверждение данных",

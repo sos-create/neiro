@@ -11,6 +11,8 @@ from typing import Any
 
 from PIL import Image
 
+from .paths import model_dir
+
 
 def _screen_region(x: float, y: float) -> str:
     if y < 0.18:
@@ -24,50 +26,96 @@ def _screen_region(x: float, y: float) -> str:
     return "центр"
 
 
+def extract_ocr_lines(
+    boxes: Any,
+    texts: Any,
+    scores: Any,
+    width: int,
+    height: int,
+) -> list[dict[str, Any]]:
+    """Convert RapidOCR boxes into normalized, UI-friendly text locations."""
+    if boxes is None or texts is None or scores is None:
+        return []
+
+    lines: list[dict[str, Any]] = []
+    for points, raw_text, raw_score in zip(boxes, texts, scores):
+        try:
+            text = str(raw_text).strip()
+            confidence = float(raw_score)
+            point_list = list(points)
+            if not text or not point_list:
+                continue
+
+            x = sum(float(point[0]) for point in point_list) / len(point_list)
+            y = sum(float(point[1]) for point in point_list) / len(point_list)
+        except (IndexError, TypeError, ValueError, ZeroDivisionError):
+            continue
+
+        normalized_x = max(0.0, min(1.0, x / max(width, 1)))
+        normalized_y = max(0.0, min(1.0, y / max(height, 1)))
+        lines.append(
+            {
+                "text": text,
+                "confidence": round(confidence, 3),
+                "x": round(normalized_x, 3),
+                "y": round(normalized_y, 3),
+                "region": _screen_region(normalized_x, normalized_y),
+            }
+        )
+    return lines
+
+
 def run_ocr(payload: dict[str, Any]) -> dict[str, Any]:
     image_path = Path(str(payload.get("image_path", "")))
     if not image_path.is_file():
         raise RuntimeError("Файл снимка не найден.")
-    try:
-        from rapidocr_onnxruntime import RapidOCR
-    except ImportError as exc:
-        raise RuntimeError(
-            "OCR-модуль не установлен. Выполни: pip install -e .[vision]"
-        ) from exc
 
     with Image.open(image_path) as image:
         width, height = image.size
 
-    engine = RapidOCR()
+    try:
+        from rapidocr import EngineType, LangDet, LangRec, ModelType, OCRVersion, RapidOCR
+    except ImportError as exc:
+        raise RuntimeError(
+            "Русский OCR не установлен. Выполни: pip install -e .[vision]"
+        ) from exc
+
+    # Russian/Cyrillic mobile recognition model. Disable the text-orientation
+    # classifier for HUD screenshots and cap ONNX Runtime to a single thread.
+    persistent_models = model_dir() / "rapidocr-cyrillic"
+    persistent_models.mkdir(parents=True, exist_ok=True)
+    engine = RapidOCR(
+        params={
+            "Global.model_root_dir": str(persistent_models),
+            "Global.use_cls": False,
+            "Global.text_score": 0.42,
+            "EngineConfig.onnxruntime.intra_op_num_threads": 1,
+            "EngineConfig.onnxruntime.inter_op_num_threads": 1,
+            "Det.engine_type": EngineType.ONNXRUNTIME,
+            "Det.lang_type": LangDet.MULTI,
+            "Det.model_type": ModelType.MOBILE,
+            "Det.ocr_version": OCRVersion.PPOCRV4,
+            "Rec.engine_type": EngineType.ONNXRUNTIME,
+            "Rec.lang_type": LangRec.CYRILLIC,
+            "Rec.model_type": ModelType.MOBILE,
+            "Rec.ocr_version": OCRVersion.PPOCRV4,
+            "Rec.rec_batch_num": 2,
+        }
+    )
     output = engine(str(image_path))
-    rows = output[0] if isinstance(output, tuple) else output
-    lines: list[dict[str, Any]] = []
-    for row in rows or []:
-        try:
-            text = str(row[1]).strip()
-            confidence = float(row[2])
-            points = row[0]
-            x = sum(float(point[0]) for point in points) / len(points)
-            y = sum(float(point[1]) for point in points) / len(points)
-        except (IndexError, TypeError, ValueError, ZeroDivisionError):
-            continue
-        if text:
-            normalized_x = max(0.0, min(1.0, x / max(width, 1)))
-            normalized_y = max(0.0, min(1.0, y / max(height, 1)))
-            lines.append(
-                {
-                    "text": text,
-                    "confidence": confidence,
-                    "x": round(normalized_x, 3),
-                    "y": round(normalized_y, 3),
-                    "region": _screen_region(normalized_x, normalized_y),
-                }
-            )
+    lines = extract_ocr_lines(
+        getattr(output, "boxes", None),
+        getattr(output, "txts", None),
+        getattr(output, "scores", None),
+        width,
+        height,
+    )
     return {
         "ok": True,
         "lines": lines,
         "text": "\n".join(line["text"] for line in lines),
         "image_size": [width, height],
+        "language_model": "PP-OCRv4 Cyrillic mobile",
     }
 
 
