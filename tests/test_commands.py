@@ -90,3 +90,15 @@ def test_specialization_russian_case_forms_are_understood() -> None:
     processor.process("Теперь выбрал наследием играть")
     assert store.get_profile()["specialization"] == "Наследие"
     store.close()
+
+
+def test_saved_profile_question_does_not_create_a_note() -> None:
+    store = ProfileStore(":memory:")
+    processor = RussianCommandProcessor(store)
+    processor.process("Уровень 58, AP 240")
+    result = processor.answer_saved_question("Какой у меня уровень?")
+
+    assert result is not None
+    assert "Уровень: 58" in result.reply
+    assert store.get_notes() == []
+    store.close()

@@ -79,7 +79,13 @@ class RussianCommandProcessor:
                 for item in quests
             )
 
-        if any(word in normalized for word in ("профил", "персонаж", "характерист", "стат")):
+        if (
+            any(
+                word in normalized
+                for word in ("профил", "персонаж", "характерист", "стат", "уровен", "атак", "защит")
+            )
+            or re.search(r"\b(?:ap|dp)\b", normalized)
+        ):
             profile = self.store.get_profile()
             labels = (
                 ("character_name", "Имя"),
@@ -107,14 +113,19 @@ class RussianCommandProcessor:
             )
         return None
 
+    def answer_saved_question(self, text: str) -> CommandResult | None:
+        """Return an answer from the local character notebook without saving the question."""
+        answer = self._answer_saved_question(text)
+        return CommandResult(answer) if answer is not None else None
+
     def process(self, text: str, source: str = "manual") -> CommandResult:
         original = text.strip()
         if not original:
             return CommandResult("Напиши команду или сведения о персонаже.")
 
-        saved_answer = self._answer_saved_question(original)
+        saved_answer = self.answer_saved_question(original)
         if saved_answer is not None:
-            return CommandResult(saved_answer)
+            return saved_answer
 
         profile_updates: dict[str, object] = {}
         level = self._first_int(

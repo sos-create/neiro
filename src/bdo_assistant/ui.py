@@ -25,8 +25,11 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from .actions import COMMAND_HELP, is_general_question, parse_app_command
 from .capture import capture_single_frame
 from .commands import RussianCommandProcessor
+from .display_mode import detect_display_mode
+from .overlay import GameOverlay
 from .models import ModelManager, voice_model_path
 from .models_setup import download_voice_tiny
 from .paths import snapshot_dir
@@ -56,6 +59,10 @@ class MainWindow(QMainWindow):
         self._signals.task_error.connect(self._on_task_error)
         self._busy = False
         self._last_audio: Path | None = None
+        self._last_assistant_message = (
+            "Помощник готов. Команда /help показывает доступные команды."
+        )
+        self.overlay = GameOverlay()
 
         root = QWidget(self)
         self.setCentralWidget(root)
@@ -100,7 +107,7 @@ class MainWindow(QMainWindow):
         input_row = QHBoxLayout()
         self.command_input = QLineEdit()
         self.command_input.setPlaceholderText(
-            "Например: уровень 58, нахожусь в Медии, AP 240, DP 310, Наследие"
+            "Команда или вопрос: /help, /overlay show, /screen mode, «как играть за Ниндзя?»"
         )
         self.command_input.returnPressed.connect(self._send_command)
         self.send_button = QPushButton("Отправить")
@@ -123,6 +130,23 @@ class MainWindow(QMainWindow):
         actions.addWidget(self.voice_button)
         actions.addWidget(self.search_button)
         left_layout.addLayout(actions)
+
+        display_actions = QHBoxLayout()
+        self.overlay_show_button = QPushButton("Показать поверх игры")
+        self.overlay_show_button.clicked.connect(self._show_overlay)
+        self.overlay_hide_button = QPushButton("Скрыть оверлей")
+        self.overlay_hide_button.clicked.connect(self._hide_overlay)
+        self.display_mode_button = QPushButton("Проверить режим экрана")
+        self.display_mode_button.clicked.connect(self._check_display_mode)
+        display_actions.addWidget(self.overlay_show_button)
+        display_actions.addWidget(self.overlay_hide_button)
+        display_actions.addWidget(self.display_mode_button)
+        left_layout.addLayout(display_actions)
+
+        self.display_mode_label = QLabel("Режим окна: ещё не проверен")
+        self.display_mode_label.setObjectName("muted")
+        self.display_mode_label.setWordWrap(True)
+        left_layout.addWidget(self.display_mode_label)
 
         content.addWidget(left_panel, 7)
 
@@ -270,12 +294,95 @@ class MainWindow(QMainWindow):
             return
         self.command_input.clear()
         self._append("Ты: " + text)
+
+        action = parse_app_command(text)
+        if action is not None:
+            self._handle_app_command(action)
+            return
+
         try:
+            saved_answer = self.commands.answer_saved_question(text)
+            if saved_answer is not None:
+                self._reply(saved_answer.reply)
+                self._refresh_profile()
+                return
+
+            if is_general_question(text):
+                self._start_search(text)
+                return
+
             result = self.commands.process(text)
-            self._append("Помощник: " + result.reply)
+            self._reply(result.reply)
             self._refresh_profile()
         except (ValueError, OSError, RuntimeError) as exc:
-            self._append("Ошибка сохранения: " + str(exc))
+            self._append("Ошибка обработки: " + str(exc))
+
+    def _reply(self, message: str) -> None:
+        self._last_assistant_message = message.strip()
+        self._append("Помощник: " + message)
+        if self.overlay.isVisible():
+            self.overlay.show_message(message)
+
+    def _handle_app_command(self, action: Any) -> None:
+        if action.name == "help":
+            self._reply(COMMAND_HELP)
+            return
+        if action.name == "unknown":
+            self._reply(
+                "Неизвестная команда. Напиши /help. Например: /overlay show или /screen mode."
+            )
+            return
+        if action.name == "search":
+            self._start_search(action.argument)
+            return
+        if action.name == "note":
+            try:
+                result = self.commands.process(action.argument)
+                self._reply(result.reply)
+                self._refresh_profile()
+            except (ValueError, OSError, RuntimeError) as exc:
+                self._append("Ошибка сохранения заметки: " + str(exc))
+            return
+        if action.name == "screen_mode":
+            self._check_display_mode()
+            return
+        if action.name == "overlay_hide":
+            self._hide_overlay()
+            return
+        if action.name == "overlay_toggle":
+            if self.overlay.isVisible():
+                self._hide_overlay()
+            else:
+                self._show_overlay()
+            return
+        if action.name in {"overlay_show", "overlay_text"}:
+            message = (
+                action.argument
+                if action.name == "overlay_text"
+                else self._last_assistant_message
+            )
+            self.overlay.show_message(message)
+            self._append(
+                "Оверлей показан поверх обычных окон. Для BDO предпочтителен режим Borderless; "
+                "эксклюзивный Fullscreen может скрыть внешнюю панель."
+            )
+            return
+
+    def _show_overlay(self) -> None:
+        self.overlay.show_message(self._last_assistant_message)
+        self._append(
+            "Оверлей включён. Переключись в игру. Если его не видно в эксклюзивном Fullscreen, "
+            "выбери в настройках BDO режим «Без рамки / Borderless»."
+        )
+
+    def _hide_overlay(self) -> None:
+        self.overlay.hide_overlay()
+        self._append("Оверлей скрыт.")
+
+    def _check_display_mode(self) -> None:
+        info = detect_display_mode()
+        self.display_mode_label.setText("Режим окна: " + info.label)
+        self._reply(info.report)
 
     def _specialization_changed(self, value: str) -> None:
         if value not in {"Наследие", "Пробуждение"}:
@@ -407,9 +514,16 @@ class MainWindow(QMainWindow):
     def _search(self) -> None:
         query = self.command_input.text().strip()
         if not query:
-            self._append("Введи, что именно нужно найти, затем нажми «Найти в интернете».")
+            self._append("Введи запрос в поле и нажми «Найти в интернете».")
             return
         self.command_input.clear()
+        self._start_search(query)
+
+    def _start_search(self, query: str) -> None:
+        query = query.strip()
+        if not query:
+            self._reply("Напиши текст запроса после команды /search.")
+            return
         self._append("Поиск: " + query)
         self._start_task("search", lambda: search_web(query, max_results=5))
 
@@ -500,7 +614,8 @@ class MainWindow(QMainWindow):
                 f"{transcript or 'речь не распознана'}"
             )
             if transcript:
-                self._append("Помощник: " + self.commands.process(transcript, source="voice").reply)
+                voice_result = self.commands.process(transcript, source="voice")
+                self._reply(voice_result.reply)
                 self._refresh_profile()
             return
 
@@ -511,7 +626,16 @@ class MainWindow(QMainWindow):
             for index, item in enumerate(result, start=1):
                 self._append(f"{index}. {item.title}\n{item.snippet}\n{item.url}")
             self._append("Результаты получены из интернета. Проверяй дату публикации и актуальность патча.")
+            if self.overlay.isVisible() and result:
+                first = result[0]
+                self.overlay.show_message(
+                    f"Результаты поиска: {first.title}\n{first.snippet}"
+                )
             return
+
+    def closeEvent(self, event: Any) -> None:
+        self.overlay.close()
+        super().closeEvent(event)
 
     def _on_task_error(self, message: str) -> None:
         self._busy = False

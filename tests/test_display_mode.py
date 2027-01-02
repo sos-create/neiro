@@ -1,0 +1,38 @@
+from bdo_assistant.display_mode import (
+    WS_CAPTION,
+    WS_MAXIMIZE,
+    classify_window_geometry,
+)
+
+
+def test_full_monitor_popup_is_reported_as_fullscreen_sized_not_exclusive() -> None:
+    assert (
+        classify_window_geometry(
+            (0, 0, 1920, 1080),
+            (0, 0, 1920, 1080),
+            0x80000000,
+        )
+        == "fullscreen_sized"
+    )
+
+
+def test_maximized_window_with_caption_is_still_windowed() -> None:
+    assert (
+        classify_window_geometry(
+            (0, 0, 1920, 1040),
+            (0, 0, 1920, 1080),
+            WS_CAPTION | WS_MAXIMIZE,
+        )
+        == "maximized"
+    )
+
+
+def test_regular_window_is_classified_as_windowed() -> None:
+    assert (
+        classify_window_geometry(
+            (100, 100, 1300, 800),
+            (0, 0, 1920, 1080),
+            WS_CAPTION,
+        )
+        == "windowed"
+    )
