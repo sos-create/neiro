@@ -31,11 +31,36 @@ def test_registered_hotkey_message_calls_matching_handler() -> None:
     message.message = WM_HOTKEY
     message.w_param = 1
 
-    handled, result = manager.nativeEventFilter(
-        b"windows_generic_MSG",
+    handled = manager.nativeEventFilter(
+        b"windows_dispatcher_MSG",
         ctypes.addressof(message),
     )
 
     assert handled is True
-    assert result == 0
     assert called == ["input"]
+
+
+def test_unrelated_native_events_are_not_filtered() -> None:
+    manager = GlobalHotkeys({})
+    message = _HotkeyMessage()
+    message.message = 0x000F  # WM_PAINT
+
+    handled = manager.nativeEventFilter(
+        b"windows_generic_MSG",
+        ctypes.addressof(message),
+    )
+
+    assert handled is False
+
+
+def test_unknown_native_event_types_are_not_filtered() -> None:
+    manager = GlobalHotkeys({})
+    message = _HotkeyMessage()
+    message.message = WM_HOTKEY
+
+    handled = manager.nativeEventFilter(
+        b"unrelated_event",
+        ctypes.addressof(message),
+    )
+
+    assert handled is False
