@@ -15,11 +15,12 @@ def test_default_hotkeys_are_unique_and_cover_input_voice_and_overlay() -> None:
     assert names == ["show_input", "toggle_voice", "toggle_overlay", "hide_overlay"]
     assert len(labels) == len(set(labels))
     assert labels == [
-        "Ctrl+Alt+Space",
-        "Ctrl+Alt+V",
-        "Ctrl+Alt+O",
-        "Ctrl+Alt+H",
+        "Ctrl+Shift+F11",
+        "Ctrl+Shift+F12",
+        "Ctrl+Shift+Insert",
+        "Ctrl+Shift+Home",
     ]
+    assert [item.virtual_key for item in DEFAULT_HOTKEYS] == [0x7A, 0x7B, 0x2D, 0x24]
     assert len({item.virtual_key for item in DEFAULT_HOTKEYS}) == len(DEFAULT_HOTKEYS)
 
 
@@ -67,3 +68,11 @@ def test_unknown_native_event_types_are_not_filtered() -> None:
 
     assert handled is False
     assert result == 0
+
+
+def test_hotkeys_do_not_use_alt_or_bdo_default_action_keys() -> None:
+    from bdo_assistant.hotkeys import MOD_ALT, MOD_CONTROL, MOD_SHIFT
+
+    modifiers = MOD_CONTROL | MOD_SHIFT
+    assert modifiers & MOD_ALT == 0
+    assert all(item.virtual_key not in range(0x70, 0x7A) for item in DEFAULT_HOTKEYS)
