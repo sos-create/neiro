@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "bdo-ninja-assistant"
-version = "0.2.0"
+version = "0.3.0"
 description = "Low-resource local companion and character notebook for Black Desert Online"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -17,11 +17,7 @@ dependencies = [
 
 [project.optional-dependencies]
 vision = ["rapidocr-onnxruntime>=1.4,<2"]
-voice = [
-  "faster-whisper>=1.1,<2",
-  "sounddevice>=0.5,<1",
-  "huggingface-hub>=0.27,<2",
-]
+voice = ["sounddevice>=0.5,<1"]
 search = ["ddgs>=9,<10"]
 dev = ["pytest>=8,<9", "ruff>=0.9,<1", "pyinstaller>=6.10,<7"]
 

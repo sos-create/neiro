@@ -369,7 +369,7 @@ class MainWindow(QMainWindow):
 
         self._set_recording_controls(False)
         model_path = voice_model_path()
-        if not (model_path / "model.bin").is_file():
+        if not model_path.is_file():
             audio_path.unlink(missing_ok=True)
             self._append(
                 "Локальная модель речи не установлена. Нажми «Скачать модель русской речи». "
@@ -398,7 +398,7 @@ class MainWindow(QMainWindow):
 
     def _download_voice_model(self) -> None:
         model_path = voice_model_path()
-        if (model_path / "model.bin").is_file():
+        if model_path.is_file():
             self._append("Модель речи уже установлена: " + str(model_path))
             return
         self._append("Начинаю однократную загрузку Whisper Tiny. После загрузки модель останется на диске.")

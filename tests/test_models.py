@@ -16,3 +16,8 @@ def test_model_manager_rejects_too_small_memory_limit() -> None:
 
 def test_model_manager_starts_idle() -> None:
     assert ModelManager().is_busy is False
+
+
+def test_model_manager_has_separate_low_memory_budgets() -> None:
+    assert ModelManager.DEFAULT_LIMITS_MB["ocr"] == 650
+    assert ModelManager.DEFAULT_LIMITS_MB["transcribe"] == 500

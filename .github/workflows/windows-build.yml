@@ -12,7 +12,7 @@ on:
 jobs:
   test-and-build:
     runs-on: windows-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -37,29 +37,44 @@ jobs:
       - name: Unit tests
         run: python -m pytest -q
 
-      - name: Build Windows executable
-        run: >
-          pyinstaller --noconfirm --clean --onefile --windowed
-          --collect-all PySide6
-          --collect-all rapidocr_onnxruntime
-          --collect-all onnxruntime
-          --collect-all faster_whisper
-          --collect-all ctranslate2
-          --collect-all sounddevice
-          --collect-all ddgs
-          --collect-all huggingface_hub
-          --name BDO-Ninja-Assistant main.py
-
-      - name: Verify executable
+      - name: Build whisper.cpp low-memory CPU runtime
         shell: pwsh
         run: |
-          if (!(Test-Path "dist/BDO-Ninja-Assistant.exe")) {
-            throw "PyInstaller output was not created"
+          git clone --depth 1 https://github.com/ggml-org/whisper.cpp.git external/whisper.cpp
+          cmake -S external/whisper.cpp -B external/whisper.cpp/build -DWHISPER_BUILD_TESTS=OFF -DWHISPER_BUILD_EXAMPLES=ON -DWHISPER_BUILD_SERVER=OFF -DBUILD_SHARED_LIBS=OFF -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded -DGGML_NATIVE=OFF -DGGML_AVX=OFF -DGGML_AVX2=OFF -DGGML_AVX_VNNI=OFF -DGGML_SSE42=OFF -DGGML_BMI2=OFF -DGGML_OPENMP=OFF
+          cmake --build external/whisper.cpp/build --config Release --target whisper-cli --parallel 2
+          $cli = Get-ChildItem "external/whisper.cpp/build" -Filter "whisper-cli.exe" -Recurse | Select-Object -First 1
+          if (!$cli) { throw "whisper-cli.exe was not produced" }
+          New-Item -ItemType Directory -Force -Path "build/whisper-runtime" | Out-Null
+          Copy-Item $cli.FullName "build/whisper-runtime/whisper-cli.exe" -Force
+          Get-ChildItem $cli.DirectoryName -Filter "*.dll" | Copy-Item -Destination "build/whisper-runtime" -Force
+          & "build/whisper-runtime/whisper-cli.exe" --version
+          if ($LASTEXITCODE -ne 0) { throw "whisper.cpp runtime failed its version smoke test" }
+          & "build/whisper-runtime/whisper-cli.exe" --help | Out-File "build/whisper-help.txt"
+          $help = Get-Content "build/whisper-help.txt" -Raw
+          foreach ($option in @("--threads", "--processors", "--best-of", "--no-fallback", "--no-prints", "--no-timestamps", "--language", "--model", "--file", "--no-gpu")) {
+            if (!$help.Contains($option)) { throw "whisper.cpp is missing required option $option" }
           }
-          $file = Get-Item "dist/BDO-Ninja-Assistant.exe"
-          if ($file.Length -lt 1000000) {
-            throw "The executable is unexpectedly small: $($file.Length) bytes"
-          }
+
+      - name: Build Windows executable
+        shell: pwsh
+        run: |
+          pyinstaller --noconfirm --clean --onefile --windowed --collect-all PySide6 --collect-all rapidocr_onnxruntime --collect-all onnxruntime --collect-all sounddevice --collect-all ddgs --add-data "build/whisper-runtime;whisper-runtime" --name BDO-Ninja-Assistant main.py
+
+      - name: Verify executable and embedded worker
+        shell: pwsh
+        run: |
+          $exe = "dist/BDO-Ninja-Assistant.exe"
+          if (!(Test-Path $exe)) { throw "PyInstaller output was not created" }
+          $file = Get-Item $exe
+          if ($file.Length -lt 1000000) { throw "The executable is unexpectedly small: $($file.Length) bytes" }
+
+          New-Item -ItemType Directory -Force -Path "build/smoke" | Out-Null
+          '{"audio_path":"missing.wav","model_path":"missing.bin"}' | Set-Content -Encoding utf8 "build/smoke/request.json"
+          & $exe --worker transcribe "build/smoke/request.json" "build/smoke/result.json"
+          if (!(Test-Path "build/smoke/result.json")) { throw "Embedded worker did not return a result file" }
+          $result = Get-Content "build/smoke/result.json" -Raw | ConvertFrom-Json
+          if ($result.ok -ne $false) { throw "Worker error-path smoke test returned an unexpected result" }
           $file | Format-List Name,Length
 
       - name: Upload executable

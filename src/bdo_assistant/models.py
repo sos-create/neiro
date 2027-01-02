@@ -27,7 +27,7 @@ class ModelManager:
     monitored because the one-file bootloader may create a child process.
     """
 
-    DEFAULT_LIMITS_MB = {"ocr": 650, "transcribe": 800}
+    DEFAULT_LIMITS_MB = {"ocr": 650, "transcribe": 500}
 
     def __init__(
         self,
@@ -113,8 +113,6 @@ class ModelManager:
                     "OPENBLAS_NUM_THREADS",
                     "NUMEXPR_NUM_THREADS",
                     "RAYON_NUM_THREADS",
-                    "CT2_INTER_THREADS",
-                    "CT2_INTRA_THREADS",
                 ):
                     environment[variable] = "1"
                 environment["PYTHONUNBUFFERED"] = "1"
@@ -198,4 +196,4 @@ class ModelManager:
 
 
 def voice_model_path() -> Path:
-    return app_data_dir() / "models" / "faster-whisper-tiny"
+    return app_data_dir() / "models" / "ggml-tiny-q5_1.bin"

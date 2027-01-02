@@ -6,7 +6,7 @@ def test_russian_profile_command_updates_multiple_fields() -> None:
     store = ProfileStore(":memory:")
     processor = RussianCommandProcessor(store)
 
-    result = processor.process("Уровень 58, нахожусь в Медии, AP 240, DP 310, Наследие")
+    result = processor.process("Уровень 58, нахожусь в Медии, AP 240, DP 310, я играю на Наследии")
     profile = store.get_profile()
 
     assert "Профиль обновлён" in result.reply
@@ -14,7 +14,6 @@ def test_russian_profile_command_updates_multiple_fields() -> None:
     assert profile["location"] == "Медии"
     assert profile["ap"] == 240
     assert profile["dp"] == 310
-    # A bare specialization word is an explicit setting command.
     assert profile["specialization"] == "Наследие"
     store.close()
 

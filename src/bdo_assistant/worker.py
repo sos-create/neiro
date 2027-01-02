@@ -2,6 +2,10 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
+import shutil
+import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -67,39 +71,90 @@ def run_ocr(payload: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _find_whisper_cli() -> Path:
+    override = os.environ.get("BDO_WHISPER_CLI")
+    candidates: list[Path] = []
+    if override:
+        candidates.append(Path(override))
+
+    if getattr(sys, "frozen", False):
+        candidates.append(Path(sys._MEIPASS) / "whisper-runtime" / "whisper-cli.exe")
+    else:
+        source_root = Path(__file__).resolve().parent
+        candidates.extend(
+            [
+                source_root / "_runtime" / "whisper-cli.exe",
+                source_root.parent.parent / "build" / "whisper-runtime" / "whisper-cli.exe",
+            ]
+        )
+
+    located = shutil.which("whisper-cli")
+    if located:
+        candidates.append(Path(located))
+
+    for candidate in candidates:
+        if candidate.is_file():
+            return candidate
+    raise RuntimeError(
+        "Не найден whisper-cli.exe. В готовой сборке он встроен; "
+        "для запуска из исходников собери whisper.cpp и укажи BDO_WHISPER_CLI."
+    )
+
+
 def run_transcription(payload: dict[str, Any]) -> dict[str, Any]:
     audio_path = Path(str(payload.get("audio_path", "")))
     model_path = Path(str(payload.get("model_path", "")))
     if not audio_path.is_file():
         raise RuntimeError("Запись с микрофона не найдена.")
-    if not (model_path / "model.bin").is_file():
-        raise RuntimeError(
-            "Локальная модель речи не установлена. Сначала скачай voice-tiny."
-        )
-    try:
-        from faster_whisper import WhisperModel
-    except ImportError as exc:
-        raise RuntimeError(
-            "Голосовой модуль не установлен. Выполни: pip install -e .[voice]"
-        ) from exc
+    if not model_path.is_file():
+        raise RuntimeError("Локальная модель речи не установлена. Сначала скачай voice-tiny.")
 
-    model = WhisperModel(
+    whisper_cli = _find_whisper_cli()
+    prompt = (
+        "Black Desert Online. Ниндзя, Наследие, Пробуждение, AP, DP, "
+        "Кзарка, Кутум, Нару, Тувалла, Грифа, боссы, квесты, экипировка."
+    )
+    command = [
+        str(whisper_cli),
+        "--model",
         str(model_path),
-        device="cpu",
-        compute_type="int8",
-        cpu_threads=1,
-        num_workers=1,
-    )
-    segments, info = model.transcribe(
+        "--file",
         str(audio_path),
-        language="ru",
-        beam_size=1,
-        best_of=1,
-        condition_on_previous_text=False,
-        vad_filter=True,
+        "--language",
+        "ru",
+        "--threads",
+        "1",
+        "--processors",
+        "1",
+        "--best-of",
+        "1",
+        "--no-fallback",
+        "--no-gpu",
+        "--no-timestamps",
+        "--no-prints",
+        "--prompt",
+        prompt,
+    ]
+    completed = subprocess.run(
+        command,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=150,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        check=False,
     )
-    text = " ".join(segment.text.strip() for segment in segments).strip()
-    return {"ok": True, "text": text, "language": info.language}
+    if completed.returncode != 0:
+        details = completed.stderr.strip() or completed.stdout.strip()
+        raise RuntimeError(
+            f"whisper.cpp завершился с кодом {completed.returncode}: {details[-2000:]}"
+        )
+
+    transcript = completed.stdout.strip()
+    return {"ok": True, "text": transcript, "language": "ru"}
 
 
 def execute(task: str, payload: dict[str, Any]) -> dict[str, Any]:
