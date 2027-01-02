@@ -61,17 +61,22 @@ jobs:
       - name: Verify executable and embedded worker
         shell: pwsh
         run: |
-          $exe = "dist/BDO-Ninja-Assistant.exe"
-          if (!(Test-Path $exe)) { throw "PyInstaller output was not created" }
+          $exe = (Resolve-Path "dist/BDO-Ninja-Assistant.exe").Path
           $file = Get-Item $exe
           if ($file.Length -lt 1000000) { throw "The executable is unexpectedly small: $($file.Length) bytes" }
 
-          New-Item -ItemType Directory -Force -Path "build/smoke" | Out-Null
-          '{"audio_path":"missing.wav","model_path":"missing.bin"}' | Set-Content -Encoding utf8 "build/smoke/request.json"
-          & $exe --worker transcribe "build/smoke/request.json" "build/smoke/result.json"
-          if (!(Test-Path "build/smoke/result.json")) { throw "Embedded worker did not return a result file" }
-          $result = Get-Content "build/smoke/result.json" -Raw | ConvertFrom-Json
+          $smokeDir = Join-Path (Get-Location) "build/smoke"
+          New-Item -ItemType Directory -Force -Path $smokeDir | Out-Null
+          $request = Join-Path $smokeDir "request.json"
+          $resultPath = Join-Path $smokeDir "result.json"
+          '{"audio_path":"missing.wav","model_path":"missing.bin"}' | Set-Content -Encoding utf8 $request
+
+          $process = Start-Process -FilePath $exe -ArgumentList @("--worker", "transcribe", $request, $resultPath) -Wait -PassThru -WindowStyle Hidden
+          if ($process.ExitCode -ne 0) { throw "Embedded worker exited with code $($process.ExitCode)" }
+          if (!(Test-Path $resultPath)) { throw "Embedded worker did not return a result file" }
+          $result = Get-Content $resultPath -Raw | ConvertFrom-Json
           if ($result.ok -ne $false) { throw "Worker error-path smoke test returned an unexpected result" }
+          if (!$result.error -or !$result.error.Contains("Запись с микрофона не найдена")) { throw "Worker did not return the expected structured error" }
           $file | Format-List Name,Length
 
       - name: Upload executable
