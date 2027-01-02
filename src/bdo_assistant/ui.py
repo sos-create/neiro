@@ -408,6 +408,18 @@ class MainWindow(QMainWindow):
         )
 
     def _show_quick_input(self) -> None:
+        if self.recorder.is_recording:
+            self.overlay.show_message(
+                "Сначала заверши голосовую запись сочетанием Ctrl+Alt+V.",
+                self.monitor.value(),
+            )
+            return
+        if self._busy:
+            self.overlay.show_message(
+                "Помощник занят. Дождись завершения текущего запроса.",
+                self.monitor.value(),
+            )
+            return
         self.overlay.show_message(
             "Открыта строка вопроса. Введи текст и нажми Enter.",
             self.monitor.value(),
@@ -426,6 +438,8 @@ class MainWindow(QMainWindow):
         self._send_command()
 
     def _toggle_voice_hotkey(self) -> None:
+        if self.quick_input.isVisible():
+            self.quick_input.cancel()
         if self.recorder.is_recording:
             self._stop_voice()
         else:
