@@ -15,16 +15,16 @@ class Hotkey:
     virtual_key: int
 
 
+MOD_ALT = 0x0001
 MOD_CONTROL = 0x0002
-MOD_SHIFT = 0x0004
 MOD_NOREPEAT = 0x4000
 WM_HOTKEY = 0x0312
 
 DEFAULT_HOTKEYS = (
-    Hotkey("show_input", "Ctrl+Shift+Space", 0x20),
-    Hotkey("toggle_voice", "Ctrl+Shift+V", ord("V")),
-    Hotkey("toggle_overlay", "Ctrl+Shift+O", ord("O")),
-    Hotkey("hide_overlay", "Ctrl+Shift+H", ord("H")),
+    Hotkey("show_input", "Ctrl+Alt+Space", 0x20),
+    Hotkey("toggle_voice", "Ctrl+Alt+V", ord("V")),
+    Hotkey("toggle_overlay", "Ctrl+Alt+O", ord("O")),
+    Hotkey("hide_overlay", "Ctrl+Alt+H", ord("H")),
 )
 
 
@@ -62,7 +62,7 @@ class GlobalHotkeys(QAbstractNativeEventFilter):
         ]
         self._user32.RegisterHotKey.restype = ctypes.c_int
 
-        modifiers = MOD_CONTROL | MOD_SHIFT | MOD_NOREPEAT
+        modifiers = MOD_CONTROL | MOD_ALT | MOD_NOREPEAT
         for hotkey_id, hotkey in enumerate(DEFAULT_HOTKEYS, start=1):
             handler = self._handlers.get(hotkey.name)
             if handler is None:
@@ -89,7 +89,7 @@ class GlobalHotkeys(QAbstractNativeEventFilter):
         return list(self.status)
 
     def nativeEventFilter(self, event_type, message):
-        if event_type not in (b"windows_generic_MSG", b"windows_dispatcher_MSG"):
+        if event_type not in (b"windows_generic_MSG", b"windows_dispatcher_MSG", "windows_generic_MSG", "windows_dispatcher_MSG"):
             return False, 0
 
         try:
