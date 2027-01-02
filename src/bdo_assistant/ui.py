@@ -8,14 +8,17 @@ from typing import Any
 from collections.abc import Callable
 from mss import mss
 from PySide6.QtCore import QObject, QTimer, Signal
-from PySide6.QtGui import QTextCursor
+from PySide6.QtGui import QKeySequence, QTextCursor
 from PySide6.QtWidgets import (
     QApplication,
     QComboBox,
+    QDialog,
+    QDialogButtonBox,
     QFormLayout,
     QFrame,
     QHBoxLayout,
     QLabel,
+    QKeySequenceEdit,
     QLineEdit,
     QMainWindow,
     QMessageBox,
@@ -30,7 +33,16 @@ from .actions import COMMAND_HELP, is_general_question, parse_app_command
 from .capture import capture_single_frame
 from .commands import RussianCommandProcessor
 from .display_mode import detect_display_mode
-from .hotkeys import GlobalHotkeys
+from .hotkeys import (
+    DEFAULT_HOTKEYS,
+    HOTKEY_NAMES,
+    HOTKEY_TITLES,
+    GlobalHotkeys,
+    load_hotkey_settings,
+    parse_hotkey_sequence,
+    save_hotkey_settings,
+    validate_hotkeys,
+)
 from .overlay import GameOverlay
 from .quick_input import QuickInputOverlay
 from .models import ModelManager, voice_model_path
@@ -153,10 +165,17 @@ class MainWindow(QMainWindow):
         self.display_mode_label.setWordWrap(True)
         left_layout.addWidget(self.display_mode_label)
 
-        self.hotkey_status_label = QLabel(
-            "Вопрос — Ctrl+Shift+F11 · Голос — Ctrl+Shift+F12\n"
-            "Панель — Ctrl+Shift+Insert · Скрыть — Ctrl+Shift+Home"
-        )
+        hotkey_header = QHBoxLayout()
+        hotkey_title = QLabel("ГОРЯЧИЕ КЛАВИШИ")
+        hotkey_title.setObjectName("sectionTitle")
+        hotkey_header.addWidget(hotkey_title)
+        hotkey_header.addStretch(1)
+        self.hotkey_settings_button = QPushButton("Настроить")
+        self.hotkey_settings_button.clicked.connect(self._configure_hotkeys)
+        hotkey_header.addWidget(self.hotkey_settings_button)
+        left_layout.addLayout(hotkey_header)
+
+        self.hotkey_status_label = QLabel()
         self.hotkey_status_label.setObjectName("muted")
         self.hotkey_status_label.setWordWrap(True)
         left_layout.addWidget(self.hotkey_status_label)
@@ -284,27 +303,108 @@ class MainWindow(QMainWindow):
             "Сообщи уровень, локацию, AP/DP, экипировку и ресурсы — данные сохранятся локально. "
             "Спросить о сохранённых данных можно обычной фразой: «покажи мою экипировку»."
         )
-        self.hotkeys = GlobalHotkeys(
-            {
-                "show_input": self._show_quick_input,
-                "toggle_voice": self._toggle_voice_hotkey,
-                "toggle_overlay": self._toggle_overlay_hotkey,
-                "hide_overlay": self._hide_overlay,
-            }
-        )
+        self.hotkey_handlers = {
+            "show_input": self._show_quick_input,
+            "toggle_voice": self._toggle_voice_hotkey,
+            "toggle_overlay": self._toggle_overlay_hotkey,
+            "hide_overlay": self._hide_overlay,
+        }
+        self.hotkey_config = load_hotkey_settings()
+        self.hotkeys = GlobalHotkeys(self.hotkey_handlers, self.hotkey_config)
         hotkey_status = self.hotkeys.install(QApplication.instance())
-        failed_hotkeys = [
-            item for item in hotkey_status if "не зарегистрировано" in item
-        ]
-        if failed_hotkeys:
-            self.hotkey_status_label.setText(
-                "Часть горячих клавиш занята другой программой:\n"
-                + "\n".join(failed_hotkeys)
-            )
-        elif hotkey_status and "только в Windows" in hotkey_status[0]:
-            self.hotkey_status_label.setText(hotkey_status[0])
+        self._update_hotkey_status(hotkey_status)
 
         self._refresh_profile()
+
+    def _update_hotkey_status(self, status: list[str] | None = None) -> None:
+        active = {item.name: item.label for item in self.hotkeys.hotkeys}
+        lines = [
+            f"Вопрос — {active['show_input']} · Голос — {active['toggle_voice']}",
+            f"Ответы — {active['toggle_overlay']} · Скрыть — {active['hide_overlay']}",
+        ]
+        registration = self.hotkeys.status if status is None else status
+        failures = [item for item in registration if "не зарегистрировано" in item]
+        if failures:
+            lines.append("Не удалось зарегистрировать: " + "; ".join(failures))
+        elif registration and "только в Windows" in registration[0]:
+            lines.append(registration[0])
+        self.hotkey_status_label.setText("\n".join(lines))
+
+    def _configure_hotkeys(self) -> None:
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Настройка горячих клавиш")
+        dialog.setMinimumWidth(430)
+        layout = QVBoxLayout(dialog)
+
+        hint = QLabel(
+            "Выбери сочетание для каждого действия. Используются Ctrl+Shift и одна "
+            "латинская буква или цифра. Alt и системная клавиша Win отключены, "
+            "чтобы снизить риск пересечения с игровыми командами."
+        )
+        hint.setWordWrap(True)
+        layout.addWidget(hint)
+
+        current = {item.name: item for item in self.hotkeys.hotkeys}
+        editors = {}
+        form = QFormLayout()
+        form.setVerticalSpacing(10)
+        for name in HOTKEY_NAMES:
+            editor = QKeySequenceEdit(QKeySequence(current[name].label), dialog)
+            editor.setMaximumSequenceLength(1)
+            editors[name] = editor
+            form.addRow(HOTKEY_TITLES[name], editor)
+        layout.addLayout(form)
+
+        footer = QHBoxLayout()
+        defaults_button = QPushButton("По умолчанию")
+        footer.addWidget(defaults_button)
+        footer.addStretch(1)
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Save
+            | QDialogButtonBox.StandardButton.Cancel
+        )
+        footer.addWidget(buttons)
+        layout.addLayout(footer)
+
+        def reset_defaults() -> None:
+            defaults = {item.name: item for item in DEFAULT_HOTKEYS}
+            for name, editor in editors.items():
+                editor.setKeySequence(QKeySequence(defaults[name].label))
+
+        def apply_settings() -> None:
+            try:
+                selected = tuple(
+                    parse_hotkey_sequence(
+                        name,
+                        editor.keySequence().toString(QKeySequence.SequenceFormat.PortableText),
+                    )
+                    for name, editor in editors.items()
+                )
+                selected = validate_hotkeys(selected)
+            except ValueError as exc:
+                QMessageBox.warning(dialog, "Неподходящее сочетание", str(exc))
+                return
+
+            try:
+                save_hotkey_settings(selected)
+                self.hotkey_config = selected
+                status = self.hotkeys.reconfigure(QApplication.instance(), selected)
+            except (OSError, ValueError, RuntimeError) as exc:
+                QMessageBox.critical(
+                    dialog,
+                    "Не удалось сохранить настройки",
+                    "Сочетания не применены: " + str(exc),
+                )
+                return
+
+            self._update_hotkey_status(status)
+            self._append("Горячие клавиши обновлены. Перезапуск программы не требуется.")
+            dialog.accept()
+
+        defaults_button.clicked.connect(reset_defaults)
+        buttons.accepted.connect(apply_settings)
+        buttons.rejected.connect(dialog.reject)
+        dialog.exec()
 
     def _detect_monitors(self) -> None:
         try:
