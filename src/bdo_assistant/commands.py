@@ -162,8 +162,8 @@ class RussianCommandProcessor:
             marker in normalized
             for marker in ("играю", "выбрал", "специализация", "мой класс", "я на", "у меня")
         )
-        heritage_mentioned = re.search(r"\\bнаследи\\w*\\b", normalized) is not None
-        awakening_mentioned = re.search(r"\\bпробуждени\\w*\\b", normalized) is not None
+        heritage_mentioned = re.search(r"\bнаследи\w*\b", normalized) is not None
+        awakening_mentioned = re.search(r"\bпробуждени\w*\b", normalized) is not None
         exact_specialization = normalized.strip(" .,!") in {
             "наследие", "наследии", "наследием", "пробуждение", "пробуждении", "пробуждением"
         }
