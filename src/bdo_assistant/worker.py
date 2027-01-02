@@ -5,6 +5,20 @@ import json
 from pathlib import Path
 from typing import Any
 
+from PIL import Image
+
+
+def _screen_region(x: float, y: float) -> str:
+    if y < 0.18:
+        return "верхняя панель"
+    if y > 0.82:
+        return "нижняя панель"
+    if x < 0.22:
+        return "левая часть"
+    if x > 0.78:
+        return "правая часть"
+    return "центр"
+
 
 def run_ocr(payload: dict[str, Any]) -> dict[str, Any]:
     image_path = Path(str(payload.get("image_path", "")))
@@ -17,6 +31,9 @@ def run_ocr(payload: dict[str, Any]) -> dict[str, Any]:
             "OCR-модуль не установлен. Выполни: pip install -e .[vision]"
         ) from exc
 
+    with Image.open(image_path) as image:
+        width, height = image.size
+
     engine = RapidOCR()
     output = engine(str(image_path))
     rows = output[0] if isinstance(output, tuple) else output
@@ -25,14 +42,28 @@ def run_ocr(payload: dict[str, Any]) -> dict[str, Any]:
         try:
             text = str(row[1]).strip()
             confidence = float(row[2])
-        except (IndexError, TypeError, ValueError):
+            points = row[0]
+            x = sum(float(point[0]) for point in points) / len(points)
+            y = sum(float(point[1]) for point in points) / len(points)
+        except (IndexError, TypeError, ValueError, ZeroDivisionError):
             continue
         if text:
-            lines.append({"text": text, "confidence": confidence})
+            normalized_x = max(0.0, min(1.0, x / max(width, 1)))
+            normalized_y = max(0.0, min(1.0, y / max(height, 1)))
+            lines.append(
+                {
+                    "text": text,
+                    "confidence": confidence,
+                    "x": round(normalized_x, 3),
+                    "y": round(normalized_y, 3),
+                    "region": _screen_region(normalized_x, normalized_y),
+                }
+            )
     return {
         "ok": True,
         "lines": lines,
         "text": "\n".join(line["text"] for line in lines),
+        "image_size": [width, height],
     }
 
 

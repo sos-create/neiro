@@ -3,10 +3,11 @@ from __future__ import annotations
 import threading
 import time
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
+from collections.abc import Callable
 from mss import mss
-from PySide6.QtCore import QObject, Qt, QTimer, Signal
+from PySide6.QtCore import QObject, QTimer, Signal
 from PySide6.QtGui import QTextCursor
 from PySide6.QtWidgets import (
     QComboBox,
@@ -48,7 +49,7 @@ class MainWindow(QMainWindow):
 
         self.store = ProfileStore()
         self.commands = RussianCommandProcessor(self.store)
-        self.models = ModelManager(memory_limit_mb=850, default_timeout=120)
+        self.models = ModelManager(default_timeout=120)
         self.recorder = PushToTalkRecorder()
         self._signals = _Signals(self)
         self._signals.task_result.connect(self._on_task_result)
@@ -94,10 +95,6 @@ class MainWindow(QMainWindow):
         self.output.setAcceptRichText(False)
         self.output.setPlaceholderText("Здесь будут ответы помощника, результаты поиска и распознанные сведения.")
         self.output.setObjectName("output")
-        self.output.setTextInteractionFlags(
-            Qt.TextInteractionFlag.TextSelectableByMouse
-            | Qt.TextInteractionFlag.TextSelectableByKeyboard
-        )
         left_layout.addWidget(self.output, 1)
 
         input_row = QHBoxLayout()
@@ -201,13 +198,12 @@ class MainWindow(QMainWindow):
         monitor_row.addWidget(self.monitor)
         side_layout.addLayout(monitor_row)
 
-        memory_note = QLabel(
-            "Модели хранятся на диске. OCR и голос запускаются по запросу "
-            "в отдельных процессах и выгружаются после задачи."
+        self.memory_label = QLabel(
+            "Модели находятся на диске и загружаются по одной только на время задачи."
         )
-        memory_note.setWordWrap(True)
-        memory_note.setObjectName("muted")
-        side_layout.addWidget(memory_note)
+        self.memory_label.setWordWrap(True)
+        self.memory_label.setObjectName("muted")
+        side_layout.addWidget(self.memory_label)
 
         self.download_voice_button = QPushButton("Скачать модель русской речи")
         self.download_voice_button.clicked.connect(self._download_voice_model)
@@ -248,7 +244,8 @@ class MainWindow(QMainWindow):
 
         self._append(
             "Помощник запущен. Экран не анализируется в фоне. "
-            "Сообщи уровень, локацию, AP/DP, экипировку и ресурсы — данные сохранятся локально."
+            "Сообщи уровень, локацию, AP/DP, экипировку и ресурсы — данные сохранятся локально. "
+            "Спросить о сохранённых данных можно обычной фразой: «покажи мою экипировку»."
         )
         self._refresh_profile()
 
@@ -257,7 +254,7 @@ class MainWindow(QMainWindow):
             with mss() as capture:
                 count = max(1, len(capture.monitors) - 1)
             self.monitor.setRange(0, count - 1)
-        except Exception:
+        except (OSError, RuntimeError):
             self.monitor.setRange(0, 0)
 
     def _append(self, message: str) -> None:
@@ -277,7 +274,7 @@ class MainWindow(QMainWindow):
             result = self.commands.process(text)
             self._append("Помощник: " + result.reply)
             self._refresh_profile()
-        except Exception as exc:
+        except (ValueError, OSError, RuntimeError) as exc:
             self._append("Ошибка сохранения: " + str(exc))
 
     def _specialization_changed(self, value: str) -> None:
@@ -315,8 +312,8 @@ class MainWindow(QMainWindow):
         )
 
     def _request_snapshot(self) -> None:
-        if self._busy:
-            self._append("Сейчас выполняется другая задача. Дождись её завершения.")
+        if self._busy or self.recorder.is_recording:
+            self._append("Диспетчер или микрофон занят. Дождись завершения текущего действия.")
             return
         self._append("Снимок экрана запрошен. Приложение временно скроется и захватит один кадр.")
         self.hide()
@@ -343,7 +340,7 @@ class MainWindow(QMainWindow):
                     timeout=60,
                 ),
             )
-        except Exception as exc:
+        except (OSError, ValueError, RuntimeError) as exc:
             self.showNormal()
             self.raise_()
             self._append("Не удалось сделать снимок: " + str(exc))
@@ -353,8 +350,9 @@ class MainWindow(QMainWindow):
             return
         try:
             self.recorder.start()
+            self._set_recording_controls(True)
             self.state_label.setText("ИДЁТ ЗАПИСЬ · ОТПУСТИ КНОПКУ ДЛЯ РАСПОЗНАВАНИЯ")
-        except Exception as exc:
+        except (RuntimeError, OSError) as exc:
             self._append("Голосовой ввод: " + str(exc))
 
     def _stop_voice(self) -> None:
@@ -363,11 +361,13 @@ class MainWindow(QMainWindow):
         destination = snapshot_dir() / f"voice-{int(time.time() * 1000)}.wav"
         try:
             audio_path = self.recorder.stop(destination)
-        except Exception as exc:
+        except (RuntimeError, OSError) as exc:
+            self._set_recording_controls(False)
             self._append("Голосовой ввод: " + str(exc))
             self.state_label.setText("ГОТОВ · МОДЕЛИ ВЫГРУЖЕНЫ")
             return
 
+        self._set_recording_controls(False)
         model_path = voice_model_path()
         if not (model_path / "model.bin").is_file():
             audio_path.unlink(missing_ok=True)
@@ -386,6 +386,15 @@ class MainWindow(QMainWindow):
                 timeout=180,
             ),
         )
+
+    def _set_recording_controls(self, recording: bool) -> None:
+        self.send_button.setEnabled(not recording)
+        self.snapshot_button.setEnabled(not recording)
+        self.search_button.setEnabled(not recording)
+        self.download_voice_button.setEnabled(not recording)
+        self.command_input.setEnabled(not recording)
+        self.monitor.setEnabled(not recording)
+        self.voice_button.setEnabled(True)
 
     def _download_voice_model(self) -> None:
         model_path = voice_model_path()
@@ -416,7 +425,7 @@ class MainWindow(QMainWindow):
             try:
                 result = task()
                 self._signals.task_result.emit(kind, result)
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - surface task failures to the UI
                 self._signals.task_error.emit(f"{kind}: {exc}")
 
         threading.Thread(target=run, name=f"assistant-{kind}", daemon=True).start()
@@ -441,8 +450,12 @@ class MainWindow(QMainWindow):
 
         if kind == "ocr":
             text = str(result.get("text", "")).strip()
-            peak = result.get("peak_rss_mb", "—")
-            self._append(f"OCR завершён. Пиковая память рабочего процесса: {peak} МБ.")
+            peak = result.get("peak_tree_rss_mb", "—")
+            limit = result.get("memory_limit_mb", "—")
+            self.memory_label.setText(
+                f"OCR: пик {peak} МБ из лимита {limit} МБ. Процесс модели закрыт."
+            )
+            self._append(f"OCR завершён. Пиковая память процесса/дерева: {peak} МБ.")
             if not text:
                 self._append("Текст на снимке не распознан. Ничего не записано в профиль.")
                 return
@@ -468,6 +481,11 @@ class MainWindow(QMainWindow):
                 self._last_audio.unlink(missing_ok=True)
                 self._last_audio = None
             transcript = str(result.get("text", "")).strip()
+            peak = result.get("peak_tree_rss_mb", "—")
+            limit = result.get("memory_limit_mb", "—")
+            self.memory_label.setText(
+                f"Whisper Tiny: пик {peak} МБ из лимита {limit} МБ. Процесс модели закрыт."
+            )
             self._append(
                 f"Голос распознан (язык: {result.get('language', 'ru')}): "
                 f"{transcript or 'речь не распознана'}"
@@ -495,11 +513,11 @@ class MainWindow(QMainWindow):
             self._last_audio.unlink(missing_ok=True)
             self._last_audio = None
 
-    def closeEvent(self, event) -> None:  # noqa: N802 - Qt method name
+    def closeEvent(self, event) -> None:
         if self.recorder.is_recording:
             try:
                 self.recorder.stop(snapshot_dir() / "discarded.wav").unlink(missing_ok=True)
-            except Exception:
-                pass
+            except RuntimeError:
+                self._append("Не удалось корректно завершить запись с микрофона.")
         self.store.close()
         event.accept()

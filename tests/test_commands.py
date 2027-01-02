@@ -14,7 +14,22 @@ def test_russian_profile_command_updates_multiple_fields() -> None:
     assert profile["location"] == "Медии"
     assert profile["ap"] == 240
     assert profile["dp"] == 310
+    # A bare specialization word is an explicit setting command.
     assert profile["specialization"] == "Наследие"
+    store.close()
+
+
+def test_natural_russian_variants_are_understood() -> None:
+    store = ProfileStore(":memory:")
+    processor = RussianCommandProcessor(store)
+
+    processor.process("Мне 59 уровень, я в Кальфеоне, 245 ап и 315 дп")
+    profile = store.get_profile()
+
+    assert profile["level"] == 59
+    assert profile["location"] == "Кальфеоне"
+    assert profile["ap"] == 245
+    assert profile["dp"] == 315
     store.close()
 
 
@@ -32,9 +47,34 @@ def test_command_updates_equipment_and_resource() -> None:
     store.close()
 
 
+def test_processor_answers_question_from_saved_profile() -> None:
+    store = ProfileStore(":memory:")
+    processor = RussianCommandProcessor(store)
+    processor.process("Уровень 58, нахожусь в Медии, AP 240, DP 310")
+    result = processor.process("Покажи мой профиль персонажа")
+
+    assert "Уровень: 58" in result.reply
+    assert "Локация: Медии" in result.reply
+    assert "AP: 240" in result.reply
+    store.close()
+
+
+def test_processor_answers_equipment_and_resource_questions() -> None:
+    store = ProfileStore(":memory:")
+    processor = RussianCommandProcessor(store)
+    processor.process("оружие: Кзарка, ресурс Чёрный камень: 125")
+    gear_answer = processor.process("Покажи мою экипировку")
+    resource_answer = processor.process("Сколько у меня ресурсов?")
+
+    assert "Кзарка" in gear_answer.reply
+    assert "Чёрный камень: 125" in resource_answer.reply
+    store.close()
+
+
 def test_unstructured_text_is_saved_as_note() -> None:
     store = ProfileStore(":memory:")
-    result = RussianCommandProcessor(store).process("Нужно позже изучить цепочку квестов")
+    text = "Нужно позже изучить цепочку квестов"
+    result = RussianCommandProcessor(store).process(text)
     assert result.saved_as_note is True
-    assert store.get_notes()[0]["content"] == "Нужно позже изучить цепочку квестов"
+    assert store.get_notes()[0]["content"] == text
     store.close()

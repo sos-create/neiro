@@ -20,16 +20,23 @@ class ModelTaskError(RuntimeError):
 
 
 class ModelManager:
-    """Runs one optional model task in a short-lived, resource-limited process.
+    """Runs exactly one optional model task in a short-lived process tree.
 
-    Model weights stay on disk. The child process loads one model into RAM,
-    handles one request, exits, and lets Windows reclaim its memory.
+    Weights remain on disk. A task process loads a model, performs one request,
+    writes JSON output and exits. On Windows/PyInstaller the process tree is
+    monitored because the one-file bootloader may create a child process.
     """
 
-    def __init__(self, memory_limit_mb: int = 850, default_timeout: int = 120) -> None:
-        if memory_limit_mb < 256:
+    DEFAULT_LIMITS_MB = {"ocr": 650, "transcribe": 800}
+
+    def __init__(
+        self,
+        memory_limit_mb: int | None = None,
+        default_timeout: int = 120,
+    ) -> None:
+        if memory_limit_mb is not None and memory_limit_mb < 256:
             raise ValueError("memory_limit_mb must be at least 256")
-        self.memory_limit_bytes = memory_limit_mb * 1024 * 1024
+        self.memory_limit_mb = memory_limit_mb
         self.default_timeout = max(5, default_timeout)
         self._task_lock = threading.Lock()
 
@@ -45,18 +52,36 @@ class ModelManager:
         return [sys.executable, "-m", "bdo_assistant.worker", *arguments]
 
     @staticmethod
-    def _apply_best_effort_limits(process: subprocess.Popen[str]) -> None:
+    def _process_tree(root_pid: int) -> list[psutil.Process]:
         try:
-            worker = psutil.Process(process.pid)
-            if os.name == "nt":
-                worker.nice(psutil.BELOW_NORMAL_PRIORITY_CLASS)
-            else:
-                worker.nice(10)
-            available = worker.cpu_affinity()
-            if available:
-                worker.cpu_affinity([available[-1]])
-        except (psutil.Error, AttributeError, OSError):
-            pass
+            root = psutil.Process(root_pid)
+            return [root, *root.children(recursive=True)]
+        except psutil.Error:
+            return []
+
+    @classmethod
+    def _apply_best_effort_limits(cls, root_pid: int) -> None:
+        for worker in cls._process_tree(root_pid):
+            try:
+                if os.name == "nt":
+                    worker.nice(psutil.BELOW_NORMAL_PRIORITY_CLASS)
+                else:
+                    worker.nice(10)
+                available = worker.cpu_affinity()
+                if available:
+                    worker.cpu_affinity([available[-1]])
+            except (psutil.Error, AttributeError, OSError):
+                continue
+
+    @classmethod
+    def _tree_rss(cls, root_pid: int) -> int:
+        total = 0
+        for worker in cls._process_tree(root_pid):
+            try:
+                total += worker.memory_info().rss
+            except psutil.Error:
+                continue
+        return total
 
     def run_task(
         self,
@@ -64,17 +89,23 @@ class ModelManager:
         payload: dict[str, Any],
         timeout: int | None = None,
     ) -> dict[str, Any]:
-        if task not in {"ocr", "transcribe"}:
+        if task not in self.DEFAULT_LIMITS_MB:
             raise ValueError("Unsupported model task")
+
+        limit_mb = self.memory_limit_mb or self.DEFAULT_LIMITS_MB[task]
+        limit_bytes = limit_mb * 1024 * 1024
 
         with self._task_lock:
             with tempfile.TemporaryDirectory(prefix="bdo-assistant-") as temp:
-                payload_path = Path(temp) / "request.json"
-                result_path = Path(temp) / "result.json"
+                temp_dir = Path(temp)
+                payload_path = temp_dir / "request.json"
+                result_path = temp_dir / "result.json"
+                log_path = temp_dir / "worker.log"
                 payload_path.write_text(
                     json.dumps(payload, ensure_ascii=False),
                     encoding="utf-8",
                 )
+
                 environment = os.environ.copy()
                 for variable in (
                     "OMP_NUM_THREADS",
@@ -82,55 +113,57 @@ class ModelManager:
                     "OPENBLAS_NUM_THREADS",
                     "NUMEXPR_NUM_THREADS",
                     "RAYON_NUM_THREADS",
+                    "CT2_INTER_THREADS",
+                    "CT2_INTRA_THREADS",
                 ):
                     environment[variable] = "1"
                 environment["PYTHONUNBUFFERED"] = "1"
                 environment["HF_HUB_DISABLE_TELEMETRY"] = "1"
                 environment["HF_HUB_DISABLE_PROGRESS_BARS"] = "1"
 
-                process = subprocess.Popen(
-                    self._command(task, payload_path, result_path),
-                    stdin=subprocess.DEVNULL,
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.PIPE,
-                    text=True,
-                    encoding="utf-8",
-                    errors="replace",
-                    env=environment,
-                )
-                self._apply_best_effort_limits(process)
+                with log_path.open("w", encoding="utf-8") as log_file:
+                    process = subprocess.Popen(
+                        self._command(task, payload_path, result_path),
+                        stdin=subprocess.DEVNULL,
+                        stdout=subprocess.DEVNULL,
+                        stderr=log_file,
+                        text=True,
+                        encoding="utf-8",
+                        errors="replace",
+                        env=environment,
+                    )
 
-                deadline = time.monotonic() + (timeout or self.default_timeout)
-                peak_rss = 0
-                while process.poll() is None:
-                    try:
-                        rss = psutil.Process(process.pid).memory_info().rss
-                        peak_rss = max(peak_rss, rss)
-                    except psutil.Error:
-                        rss = 0
+                    self._apply_best_effort_limits(process.pid)
+                    deadline = time.monotonic() + (timeout or self.default_timeout)
+                    peak_rss = 0
 
-                    if rss > self.memory_limit_bytes:
-                        process.kill()
-                        process.communicate()
-                        raise ModelTaskError(
-                            f"Модель остановлена: превышен лимит памяти "
-                            f"{self.memory_limit_bytes // (1024 * 1024)} МБ."
-                        )
-                    if time.monotonic() > deadline:
-                        process.kill()
-                        process.communicate()
-                        raise ModelTaskError(
-                            f"Задача {task} превысила лимит времени "
-                            f"{timeout or self.default_timeout} секунд."
-                        )
-                    time.sleep(0.15)
+                    while process.poll() is None:
+                        self._apply_best_effort_limits(process.pid)
+                        current_rss = self._tree_rss(process.pid)
+                        peak_rss = max(peak_rss, current_rss)
 
-                _stdout, stderr = process.communicate()
+                        if current_rss > limit_bytes:
+                            self._terminate_tree(process.pid)
+                            raise ModelTaskError(
+                                f"Задача остановлена: дерево процесса превысило "
+                                f"лимит {limit_mb} МБ."
+                            )
+                        if time.monotonic() > deadline:
+                            self._terminate_tree(process.pid)
+                            raise ModelTaskError(
+                                f"Задача {task} превысила лимит времени "
+                                f"{timeout or self.default_timeout} секунд."
+                            )
+                        time.sleep(0.2)
+
+                    process.wait()
+
+                log_text = log_path.read_text(encoding="utf-8", errors="replace")
                 if process.returncode != 0:
-                    detail = (stderr or "").strip() or "Рабочий процесс завершился с ошибкой."
+                    detail = log_text.strip() or "Рабочий процесс завершился с ошибкой."
                     raise ModelTaskError(detail[-3000:])
                 if not result_path.is_file():
-                    detail = (stderr or "").strip()
+                    detail = log_text.strip()
                     raise ModelTaskError(
                         detail[-3000:] or "Рабочий процесс не вернул файл результата."
                     )
@@ -142,9 +175,26 @@ class ModelManager:
 
                 if not result.get("ok"):
                     raise ModelTaskError(str(result.get("error") or "Ошибка модели."))
-                result["peak_rss_mb"] = round(peak_rss / (1024 * 1024), 1)
+
+                result["peak_tree_rss_mb"] = round(peak_rss / (1024 * 1024), 1)
+                result["memory_limit_mb"] = limit_mb
                 result["worker_unloaded"] = True
                 return result
+
+    @classmethod
+    def _terminate_tree(cls, root_pid: int) -> None:
+        processes = cls._process_tree(root_pid)
+        for worker in reversed(processes):
+            try:
+                worker.terminate()
+            except psutil.Error:
+                continue
+        _gone, alive = psutil.wait_procs(processes, timeout=1.5)
+        for worker in alive:
+            try:
+                worker.kill()
+            except psutil.Error:
+                continue
 
 
 def voice_model_path() -> Path:
