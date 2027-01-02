@@ -77,3 +77,16 @@ def test_unstructured_text_is_saved_as_note() -> None:
     assert result.saved_as_note is True
     assert store.get_notes()[0]["content"] == text
     store.close()
+
+
+
+def test_specialization_russian_case_forms_are_understood() -> None:
+    store = ProfileStore(":memory:")
+    processor = RussianCommandProcessor(store)
+
+    processor.process("Играю на пробуждении")
+    assert store.get_profile()["specialization"] == "Пробуждение"
+
+    processor.process("Теперь выбрал наследием играть")
+    assert store.get_profile()["specialization"] == "Наследие"
+    store.close()

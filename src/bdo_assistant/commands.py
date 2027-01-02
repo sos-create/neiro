@@ -158,18 +158,20 @@ class RussianCommandProcessor:
             profile_updates["skill_points"] = skill_points
 
         normalized = self._normalized(original)
-        if "наследие" in normalized and any(
-            marker in normalized for marker in ("играю", "выбрал", "специализация", "мой класс", "я на")
-        ):
+        explicit_specialization = any(
+            marker in normalized
+            for marker in ("играю", "выбрал", "специализация", "мой класс", "я на", "у меня")
+        )
+        heritage_mentioned = re.search(r"\\bнаследи\\w*\\b", normalized) is not None
+        awakening_mentioned = re.search(r"\\bпробуждени\\w*\\b", normalized) is not None
+        exact_specialization = normalized.strip(" .,!") in {
+            "наследие", "наследии", "наследием", "пробуждение", "пробуждении", "пробуждением"
+        }
+
+        if heritage_mentioned and (explicit_specialization or exact_specialization):
             profile_updates["specialization"] = "Наследие"
-        elif "пробуждение" in normalized and any(
-            marker in normalized for marker in ("играю", "выбрал", "специализация", "мой класс", "я на")
-        ):
+        elif awakening_mentioned and (explicit_specialization or exact_specialization):
             profile_updates["specialization"] = "Пробуждение"
-        elif normalized.strip(" .,!") in {"наследие", "пробуждение"}:
-            profile_updates["specialization"] = (
-                "Наследие" if normalized.strip(" .,!") == "наследие" else "Пробуждение"
-            )
 
         name_match = re.search(
             r"(?:имя персонажа|персонаж)\s*[:=]\s*([^,;\n]+)",
