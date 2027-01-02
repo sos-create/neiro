@@ -21,13 +21,14 @@ class DisplayModeInfo:
 def is_bdo_game_window(title: str, process_name: str) -> bool:
     """Match the public window title or executable name without reading game memory."""
     normalized_title = " ".join(title.casefold().replace("_", " ").split())
-    executable = process_name.replace("/", "\\\\").rsplit("\\\\", 1)[-1].casefold()
-    return (
-        executable in _BDO_EXECUTABLES
-        or executable.startswith("blackdesert") and executable.endswith(".exe")
-        or "black desert" in normalized_title
-        or "blackdesert" in normalized_title
-    )
+    executable = PureWindowsPath(process_name).name.casefold()
+    if executable in _BDO_EXECUTABLES:
+        return True
+    if executable in {"chrome.exe", "msedge.exe", "firefox.exe", "opera.exe", "brave.exe", "browser.exe"}:
+        return False
+    if "launcher" in executable or "launcher" in normalized_title:
+        return False
+    return "black desert" in normalized_title or "blackdesert" in normalized_title
 
 
 def classify_window_geometry(
