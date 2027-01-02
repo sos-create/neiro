@@ -19,6 +19,9 @@ def test_screen_mode_help_search_and_note_commands() -> None:
     assert parse_app_command("проверь режим экрана").name == "screen_mode"
     assert parse_app_command("/help").name == "help"
     assert parse_app_command("/search билд Ниндзя").argument == "билд Ниндзя"
+    assert parse_app_command("/ask билд Ниндзя Наследие PvE").argument == "билд Ниндзя Наследие PvE"
+    assert parse_app_command("найди билд Ниндзя").argument == "билд Ниндзя"
+    assert parse_app_command("поищи мне гайд").argument == "гайд"
     assert parse_app_command("/note изучить квесты").argument == "изучить квесты"
 
 
@@ -27,7 +30,10 @@ def test_unknown_text_is_not_mistaken_for_an_app_command() -> None:
     assert parse_app_command("Как играть за Ниндзя?") is None
 
 
-def test_natural_questions_are_routed_to_search() -> None:
+def test_natural_questions_and_short_build_queries_are_routed_to_search() -> None:
     assert is_general_question("Как играть за Ниндзя в BDO?")
     assert is_general_question("Почему не работает оверлей")
+    assert is_general_question("Билд Ниндзя Наследие PvE")
+    assert is_general_question("Подбери кристаллы для Ниндзя")
     assert not is_general_question("уровень 58, AP 240, DP 310")
+    assert not is_general_question("Нужно позже изучить цепочку квестов")
