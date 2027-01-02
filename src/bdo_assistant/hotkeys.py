@@ -15,6 +15,7 @@ class Hotkey:
     virtual_key: int
 
 
+MOD_ALT = 0x0001  # Reserved for conflict checks; intentionally not registered.
 MOD_CONTROL = 0x0002
 MOD_SHIFT = 0x0004
 MOD_NOREPEAT = 0x4000
