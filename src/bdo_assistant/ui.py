@@ -321,7 +321,7 @@ class MainWindow(QMainWindow):
         self._last_assistant_message = message.strip()
         self._append("Помощник: " + message)
         if self.overlay.isVisible():
-            self.overlay.show_message(message)
+            self.overlay.show_message(message, self.monitor.value())
 
     def _handle_app_command(self, action: Any) -> None:
         if action.name == "help":
@@ -361,7 +361,7 @@ class MainWindow(QMainWindow):
                 if action.name == "overlay_text"
                 else self._last_assistant_message
             )
-            self.overlay.show_message(message)
+            self.overlay.show_message(message, self.monitor.value())
             self._append(
                 "Оверлей показан поверх обычных окон. Для BDO предпочтителен режим Borderless; "
                 "эксклюзивный Fullscreen может скрыть внешнюю панель."
@@ -369,7 +369,7 @@ class MainWindow(QMainWindow):
             return
 
     def _show_overlay(self) -> None:
-        self.overlay.show_message(self._last_assistant_message)
+        self.overlay.show_message(self._last_assistant_message, self.monitor.value())
         self._append(
             "Оверлей включён. Переключись в игру. Если его не видно в эксклюзивном Fullscreen, "
             "выбери в настройках BDO режим «Без рамки / Borderless»."
@@ -629,7 +629,8 @@ class MainWindow(QMainWindow):
             if self.overlay.isVisible() and result:
                 first = result[0]
                 self.overlay.show_message(
-                    f"Результаты поиска: {first.title}\n{first.snippet}"
+                    f"Результаты поиска: {first.title}\n{first.snippet}",
+                    self.monitor.value(),
                 )
             return
 

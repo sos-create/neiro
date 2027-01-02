@@ -15,6 +15,7 @@ def test_overlay_is_topmost_non_activating_and_mouse_transparent() -> None:
     flags = overlay.windowFlags()
     assert flags & Qt.WindowType.WindowStaysOnTopHint
     assert flags & Qt.WindowType.WindowDoesNotAcceptFocus
+    assert flags & Qt.WindowType.WindowTransparentForInput
     assert overlay.testAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
 
     overlay.show_message("AP 285 / DP 340")

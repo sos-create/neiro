@@ -14,6 +14,7 @@ class GameOverlay(QWidget):
             | Qt.WindowType.FramelessWindowHint
             | Qt.WindowType.WindowStaysOnTopHint
             | Qt.WindowType.WindowDoesNotAcceptFocus
+            | Qt.WindowType.WindowTransparentForInput
         )
         super().__init__(None, flags)
         self.setWindowTitle("BDO Ninja Assistant Overlay")
@@ -63,12 +64,13 @@ class GameOverlay(QWidget):
         )
         self.hide()
 
-    def show_message(self, text: str) -> None:
+    def show_message(self, text: str, screen_index: int = 0) -> None:
         self.message.setText((text.strip() or "Панель поверх окон включена.")[:1200])
         self.adjustSize()
-        screen = QGuiApplication.primaryScreen()
-        if screen is not None:
-            area = screen.availableGeometry()
+        screens = QGuiApplication.screens()
+        if screens:
+            index = min(max(screen_index, 0), len(screens) - 1)
+            area = screens[index].availableGeometry()
             self.move(area.right() - self.width() - 24, area.top() + 24)
         self.show()
         self.raise_()
