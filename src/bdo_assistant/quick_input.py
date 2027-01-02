@@ -98,6 +98,11 @@ class QuickInputOverlay(QWidget):
 
         user32 = ctypes.WinDLL("user32", use_last_error=True)
         user32.GetForegroundWindow.restype = wintypes.HWND
+        user32.GetWindowThreadProcessId.argtypes = [
+            wintypes.HWND,
+            ctypes.POINTER(wintypes.DWORD),
+        ]
+        user32.GetWindowThreadProcessId.restype = wintypes.DWORD
         hwnd = user32.GetForegroundWindow()
         if not hwnd:
             return
@@ -127,10 +132,12 @@ class QuickInputOverlay(QWidget):
         if sys.platform == "win32":
             try:
                 import ctypes
+                from ctypes import wintypes
 
-                ctypes.WinDLL("user32", use_last_error=True).SetForegroundWindow(
-                    int(self.winId())
-                )
+                user32 = ctypes.WinDLL("user32", use_last_error=True)
+                user32.SetForegroundWindow.argtypes = [wintypes.HWND]
+                user32.SetForegroundWindow.restype = wintypes.BOOL
+                user32.SetForegroundWindow(wintypes.HWND(int(self.winId())))
             except (AttributeError, OSError, TypeError, ValueError):
                 pass
 
@@ -155,8 +162,12 @@ class QuickInputOverlay(QWidget):
         def restore() -> None:
             try:
                 import ctypes
+                from ctypes import wintypes
 
-                ctypes.WinDLL("user32", use_last_error=True).SetForegroundWindow(hwnd)
+                user32 = ctypes.WinDLL("user32", use_last_error=True)
+                user32.SetForegroundWindow.argtypes = [wintypes.HWND]
+                user32.SetForegroundWindow.restype = wintypes.BOOL
+                user32.SetForegroundWindow(wintypes.HWND(hwnd))
             except (AttributeError, OSError, TypeError, ValueError):
                 pass
 
