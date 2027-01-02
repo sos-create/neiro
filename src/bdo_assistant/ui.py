@@ -154,8 +154,8 @@ class MainWindow(QMainWindow):
         left_layout.addWidget(self.display_mode_label)
 
         self.hotkey_status_label = QLabel(
-            "Вопрос — Ctrl+Alt+Space · Голос — Ctrl+Alt+V\n"
-            "Показать/скрыть ответы — Ctrl+Alt+O · Скрыть — Ctrl+Alt+H"
+            "Вопрос — Ctrl+Shift+F11 · Голос — Ctrl+Shift+F12\n"
+            "Панель — Ctrl+Shift+Insert · Скрыть — Ctrl+Shift+Home"
         )
         self.hotkey_status_label.setObjectName("muted")
         self.hotkey_status_label.setWordWrap(True)
@@ -410,7 +410,7 @@ class MainWindow(QMainWindow):
     def _show_quick_input(self) -> None:
         if self.recorder.is_recording:
             self.overlay.show_message(
-                "Сначала заверши голосовую запись сочетанием Ctrl+Alt+V.",
+                "Сначала заверши голосовую запись сочетанием Ctrl+Shift+F12.",
                 self.monitor.value(),
             )
             return
@@ -534,9 +534,9 @@ class MainWindow(QMainWindow):
         try:
             self.recorder.start()
             self._set_recording_controls(True)
-            self.state_label.setText("ИДЁТ ЗАПИСЬ · ПОВТОРНО НАЖМИ Ctrl+Alt+V ДЛЯ ЗАВЕРШЕНИЯ")
+            self.state_label.setText("ИДЁТ ЗАПИСЬ · ПОВТОРНО НАЖМИ Ctrl+Shift+F12 ДЛЯ ЗАВЕРШЕНИЯ")
             self.overlay.show_message(
-                "Слушаю… Повторно нажми Ctrl+Alt+V, чтобы распознать вопрос.",
+                "Слушаю… Повторно нажми Ctrl+Shift+F12, чтобы распознать вопрос.",
                 self.monitor.value(),
             )
         except (RuntimeError, OSError) as exc:
