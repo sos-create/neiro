@@ -7,6 +7,7 @@ from dataclasses import dataclass
 
 WS_CAPTION = 0x00C00000
 WS_MAXIMIZE = 0x01000000
+_BDO_EXECUTABLES = {"blackdesert.exe", "blackdesert64.exe", "bdo.exe", "bdo64.exe"}
 
 
 @dataclass(frozen=True)
@@ -14,6 +15,18 @@ class DisplayModeInfo:
     label: str
     report: str
     window_title: str = ""
+
+
+def is_bdo_game_window(title: str, process_name: str) -> bool:
+    """Match the public window title or executable name without reading game memory."""
+    normalized_title = " ".join(title.casefold().replace("_", " ").split())
+    executable = process_name.replace("/", "\\\\").rsplit("\\\\", 1)[-1].casefold()
+    return (
+        executable in _BDO_EXECUTABLES
+        or executable.startswith("blackdesert") and executable.endswith(".exe")
+        or "black desert" in normalized_title
+        or "blackdesert" in normalized_title
+    )
 
 
 def classify_window_geometry(
@@ -39,7 +52,7 @@ def classify_window_geometry(
 
 
 def detect_display_mode() -> DisplayModeInfo:
-    """Inspect visible top-level window geometry using public Win32 window APIs only."""
+    """Inspect only the BDO top-level window using public Win32 APIs and process metadata."""
     if sys.platform != "win32":
         return DisplayModeInfo(
             "Недоступно",
@@ -48,6 +61,8 @@ def detect_display_mode() -> DisplayModeInfo:
 
     import ctypes
     from ctypes import wintypes
+
+    import psutil
 
     user32 = ctypes.WinDLL("user32", use_last_error=True)
     current_pid = os.getpid()
@@ -98,12 +113,23 @@ def detect_display_mode() -> DisplayModeInfo:
 
         pid = wintypes.DWORD()
         user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
-        if pid.value == current_pid:
+        if not pid.value or pid.value == current_pid:
             return True
 
         class_buffer = ctypes.create_unicode_buffer(256)
         user32.GetClassNameW(hwnd, class_buffer, len(class_buffer))
         if class_buffer.value in {"Shell_TrayWnd", "Progman", "WorkerW"}:
+            return True
+
+        try:
+            process_name = psutil.Process(int(pid.value)).name()
+        except (psutil.Error, OSError):
+            process_name = ""
+
+        title_buffer = ctypes.create_unicode_buffer(512)
+        user32.GetWindowTextW(hwnd, title_buffer, len(title_buffer))
+        title = title_buffer.value or process_name or class_buffer.value
+        if not is_bdo_game_window(title, process_name):
             return True
 
         rect = wintypes.RECT()
@@ -123,18 +149,16 @@ def detect_display_mode() -> DisplayModeInfo:
         monitor_rect = monitor_info.rcMonitor
         monitor_width = monitor_rect.right - monitor_rect.left
         monitor_height = monitor_rect.bottom - monitor_rect.top
-        if width < monitor_width * 0.30 or height < monitor_height * 0.30:
+        if width < monitor_width * 0.20 or height < monitor_height * 0.20:
             return True
 
-        title_buffer = ctypes.create_unicode_buffer(512)
-        user32.GetWindowTextW(hwnd, title_buffer, len(title_buffer))
         style = int(get_window_long(hwnd, -16))
         area = width * height
         candidates.append(
             (
                 area,
-                title_buffer.value or class_buffer.value,
-                class_buffer.value,
+                title,
+                process_name,
                 (rect.left, rect.top, rect.right, rect.bottom),
                 (
                     monitor_rect.left,
@@ -151,31 +175,37 @@ def detect_display_mode() -> DisplayModeInfo:
     user32.EnumWindows(callback, 0)
     if not candidates:
         return DisplayModeInfo(
-            "Не найдено",
-            "Не удалось определить крупное окно приложения. Открой игру и повтори проверку.",
+            "Игра не найдена",
+            "Не удалось достоверно найти окно Black Desert Online по имени процесса или "
+            "заголовку. Проверка не будет подменять его браузером или другим большим окном. "
+            "Убедись, что игра запущена, и повтори проверку.",
         )
 
-    _, title, _class_name, rect, monitor, style = max(candidates, key=lambda item: item[0])
+    _, title, process_name, rect, monitor, style = max(
+        candidates, key=lambda item: item[0]
+    )
     mode = classify_window_geometry(rect, monitor, style)
+    process_label = f" ({process_name})" if process_name else ""
     if mode == "fullscreen_sized":
         return DisplayModeInfo(
             "На весь монитор",
-            f"Окно «{title}» занимает весь монитор без заголовка. "
-            "Это похоже на Borderless (безрамочный режим), но внешняя проверка Windows "
-            "не может надёжно отличить его от эксклюзивного Fullscreen. "
+            f"Окно Black Desert «{title}»{process_label} занимает весь монитор без заголовка. "
+            "Это соответствует геометрии Borderless (безрамочный режим), но внешняя проверка "
+            "Windows не может надёжно отличить его от эксклюзивного Fullscreen. "
             "Оверлей обычно отображается в Borderless; эксклюзивный Fullscreen может его скрывать.",
             title,
         )
     if mode == "maximized":
         return DisplayModeInfo(
             "Оконный режим · развернуто",
-            f"Окно «{title}» развёрнуто на рабочую область Windows, но сохраняет оконный стиль. "
-            "Оверлей поверх обычно может отображаться.",
+            f"Окно Black Desert «{title}»{process_label} развёрнуто на рабочую область Windows, "
+            "но сохраняет оконный стиль. Оверлей поверх обычно может отображаться.",
             title,
         )
     return DisplayModeInfo(
         "Оконный режим",
-        f"Найдено обычное окно «{title}». Оверлей поверх обычно может отображаться, "
-        "если игра не использует эксклюзивный полноэкранный режим.",
+        f"Найдено обычное окно Black Desert «{title}»{process_label}. "
+        "Оверлей поверх обычно может отображаться; эксклюзивный полноэкранный режим "
+        "может скрыть внешнюю панель.",
         title,
     )
