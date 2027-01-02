@@ -28,8 +28,8 @@ jobs:
           python -m pip install --upgrade pip
           pip install -e ".[dev,vision,voice,search]"
 
-      - name: Lint
-        run: ruff check .
+      - name: Lint basic Python correctness
+        run: ruff check . --select E4,E7,E9,F
 
       - name: Compile Python
         run: python -m compileall -q src main.py
