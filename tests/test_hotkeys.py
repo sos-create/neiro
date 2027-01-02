@@ -1,4 +1,11 @@
-from bdo_assistant.hotkeys import DEFAULT_HOTKEYS
+import ctypes
+
+from bdo_assistant.hotkeys import (
+    DEFAULT_HOTKEYS,
+    WM_HOTKEY,
+    GlobalHotkeys,
+    _HotkeyMessage,
+)
 
 
 def test_default_hotkeys_are_unique_and_cover_input_voice_and_overlay() -> None:
@@ -14,3 +21,21 @@ def test_default_hotkeys_are_unique_and_cover_input_voice_and_overlay() -> None:
         "Ctrl+Alt+H",
     ]
     assert len({item.virtual_key for item in DEFAULT_HOTKEYS}) == len(DEFAULT_HOTKEYS)
+
+
+def test_registered_hotkey_message_calls_matching_handler() -> None:
+    called: list[str] = []
+    manager = GlobalHotkeys({"show_input": lambda: called.append("input")})
+    manager._registered_ids = [1]
+    message = _HotkeyMessage()
+    message.message = WM_HOTKEY
+    message.w_param = 1
+
+    handled, result = manager.nativeEventFilter(
+        b"windows_generic_MSG",
+        ctypes.addressof(message),
+    )
+
+    assert handled is True
+    assert result == 0
+    assert called == ["input"]
