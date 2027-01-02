@@ -73,3 +73,5 @@ OCR читает видимый текст и может предложить о
 ## Сборка Windows
 
 GitHub Actions запускает тесты и собирает оконный EXE через PyInstaller. Модели пользователя не вшиваются в EXE: приложение и модели обновляются независимо.
+
+<!-- build-verification: main.py lint fix applied -->
