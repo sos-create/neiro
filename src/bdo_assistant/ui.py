@@ -633,10 +633,6 @@ class MainWindow(QMainWindow):
                 )
             return
 
-    def closeEvent(self, event: Any) -> None:
-        self.overlay.close()
-        super().closeEvent(event)
-
     def _on_task_error(self, message: str) -> None:
         self._busy = False
         self._set_controls_enabled(True)
@@ -647,6 +643,7 @@ class MainWindow(QMainWindow):
             self._last_audio = None
 
     def closeEvent(self, event) -> None:
+        self.overlay.close()
         if self.recorder.is_recording:
             try:
                 self.recorder.stop(snapshot_dir() / "discarded.wav").unlink(missing_ok=True)
