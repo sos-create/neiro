@@ -117,6 +117,11 @@ def is_general_question(text: str) -> bool:
     normalized = _normalize(text)
     if normalized.endswith("?"):
         return True
+    if re.match(r"^(?:покажи|пришли|дай|составь|сделай|мне нужен|мне нужна|мне нужно)\\b", normalized) and re.search(
+        r"\\b(?:билд|гайд|комбо|ротация|прокачка|фарм|кристаллы|артефакты|расходники)\\b",
+        normalized,
+    ):
+        return True
     return re.match(
         r"^(?:как|почему|где|когда|какой|какая|какие|что такое|зачем|чем|"
         r"можно ли|стоит ли|нужно ли|подскажи|расскажи|найди|поищи|"
