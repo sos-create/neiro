@@ -101,7 +101,7 @@ def parse_app_command(text: str) -> AppCommand | None:
         return AppCommand("screen_mode")
 
     search_match = re.match(
-        r"^(?:найди(?: мне)?|поищи(?: мне)?|найди в интернете|поищи в интернете|поиск)"
+        r"^(?:найди в интернете|поищи в интернете|найди(?: мне)?|поищи(?: мне)?|поиск)"
         r"\s*[:=]?\s*(.+)$",
         raw,
         re.IGNORECASE,
@@ -117,8 +117,8 @@ def is_general_question(text: str) -> bool:
     normalized = _normalize(text)
     if normalized.endswith("?"):
         return True
-    if re.match(r"^(?:покажи|пришли|дай|составь|сделай|мне нужен|мне нужна|мне нужно)\\b", normalized) and re.search(
-        r"\\b(?:билд|гайд|комбо|ротация|прокачка|фарм|кристаллы|артефакты|расходники)\\b",
+    if re.match(r"^(?:покажи|пришли|дай|составь|сделай|мне нужен|мне нужна|мне нужно)\b", normalized) and re.search(
+        r"\b(?:билд|гайд|комбо|ротация|прокачка|фарм|кристаллы|артефакты|расходники)\b",
         normalized,
     ):
         return True
